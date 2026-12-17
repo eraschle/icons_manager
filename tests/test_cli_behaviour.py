@@ -223,3 +223,53 @@ class TestTheCheckOption:
 
         after = {path: path.read_bytes() for path in sorted(tmp_path.rglob("*")) if path.is_file()}
         assert after == before, "a check must leave everything as it found it"
+
+
+class TestEveryWritingOptionHasAPreview:
+    """A dry run that silently skipped an option would be a trap."""
+
+    def test_the_tables_cover_every_writing_option(self):
+        import icon_manager.__main__ as entry
+
+        covered = {option for option, _, _ in entry.LIBRARY_OPERATIONS} | {
+            option for option, _, _ in entry.CONTENT_OPERATIONS
+        }
+
+        assert covered == {"create", "update", "delete", "archive", "re_create"}
+
+    @pytest.mark.parametrize("table", ["LIBRARY_OPERATIONS", "CONTENT_OPERATIONS"])
+    def test_both_the_operation_and_its_preview_exist(self, table: str):
+        import icon_manager.__main__ as entry
+        from icon_manager.services.app_service import IconsAppService
+        from icon_manager.services.config_service import ConfigService
+
+        for option, operation, preview in getattr(entry, table):
+            assert hasattr(IconsAppService, operation), f"{option}: no {operation} to run"
+            assert hasattr(ConfigService, preview), f"{option}: no {preview} to preview it"
+
+    def test_a_dry_run_calls_no_writing_operation(self, service: Mock):
+        import icon_manager.__main__ as entry
+
+        writing = {operation for _, operation, _ in entry.CONTENT_OPERATIONS}
+        service.plan_for_each.return_value = []
+
+        entry.run(service, get_namespace_from_args(["--content", "--create", "--delete", "--dry-run"]))
+
+        assert not writing & set(called(service))
+
+    def test_a_dry_run_previews_every_option_it_was_given(self, service: Mock):
+        import icon_manager.__main__ as entry
+
+        service.plan_for_each.return_value = []
+
+        entry.run(service, get_namespace_from_args(["--library", "--create", "--delete", "--dry-run"]))
+
+        previewed = [call.args[0] for call in service.plan_for_each.call_args_list]
+        assert previewed == ["plan_create_icon_configs", "plan_delete_icon_configs"]
+
+    def test_without_dry_run_the_operations_run_as_before(self, service: Mock):
+        import icon_manager.__main__ as entry
+
+        entry.run(service, get_namespace_from_args(["--library", "--create", "--update"]))
+
+        assert called(service)[2:] == ["create_library_configs", "update_library_configs"]

@@ -6,6 +6,7 @@ from icon_manager.content.controller.desktop import DesktopIniCreator
 from icon_manager.content.controller.re_apply import ReApplyController
 from icon_manager.content.models.matched import MatchedRuleFolder
 from icon_manager.interfaces.actions import Action
+from icon_manager.plan import Change, Plan, PlannedChange
 
 log = logging.getLogger(__name__)
 
@@ -30,14 +31,41 @@ class CreateIconAction(Action[MatchedRuleFolder]):
             log.warning(f'Can not write desktop.ini in "{entry.path}"')
         return can_write
 
-    def execute_action(self, entry: MatchedRuleFolder) -> None:
+    def copy_icon_for(self, entry: MatchedRuleFolder) -> bool:
+        """Whether this folder gets its own copy of the icon.
+
+        Three places may say so, each overriding the one before: the user
+        configuration, the search folder the match sits in, and the icon's
+        own configuration. Named rather than inlined in execute_action so
+        that a dry run describes exactly what a real run would do.
+        """
+        copy_icon = self.user_config.copy_icon
         search_folder = self.user_config.search_folder_by(entry)
-        copy_icon = search_folder.copy_icon
-        if copy_icon is None:
-            copy_icon = self.user_config.copy_icon
+        if search_folder.copy_icon is not None:
+            copy_icon = search_folder.copy_icon
         if entry.setting.copy_icon is not None:
             copy_icon = entry.setting.copy_icon
-        self.controller.write(entry, copy_icon)
+        return copy_icon
+
+    def execute_action(self, entry: MatchedRuleFolder) -> None:
+        self.controller.write(entry, self.copy_icon_for(entry))
+
+    def plan(self) -> Plan:
+        """What this action would write, without writing it.
+
+        Produced from the same can_execute and copy_icon_for the execution
+        uses, so the preview cannot drift from the real run.
+        """
+        changes: list[PlannedChange] = []
+        for entry in self.entries:
+            if not self.can_execute(entry):
+                changes.append(PlannedChange(Change.SKIP, entry.path, "a desktop.ini this tool did not write"))
+                continue
+            icon = entry.setting.icon.name_wo_extension
+            changes.append(PlannedChange(Change.ICON, entry.path, f"icon {icon}"))
+            if self.copy_icon_for(entry):
+                changes.append(PlannedChange(Change.COPY, entry.local_icon.path, f"from {entry.library_icon.path}"))
+        return Plan(self._action_log, self.user_config.name, changes)
 
     def get_log_message(self, model: type) -> str:
         name = self._log_prefix(model)

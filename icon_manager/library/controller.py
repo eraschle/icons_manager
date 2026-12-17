@@ -7,6 +7,7 @@ from icon_manager.interfaces.actions import DeleteAction
 from icon_manager.interfaces.builder import FileCrawlerBuilder, ModelBuilder
 from icon_manager.interfaces.path import File, FileModel, JsonFile, PathModel
 from icon_manager.library.models import ArchiveFolder, IconFile, IconSetting, LibraryIconFile
+from icon_manager.plan import Change, Plan, PlannedChange
 from icon_manager.rules.factory.manager import RuleManagerFactory
 from icon_manager.rules.manager import RuleManager
 
@@ -297,6 +298,39 @@ class IconLibraryController:
         if not folder.exists():
             folder.create()
         return folder
+
+    # --- previews -------------------------------------------------------
+    # Each reads the same state its operation writes from, so a dry run and
+    # a real run cannot disagree about what would happen.
+
+    def plan_create_icon_configs(self) -> Plan:
+        changes = [
+            PlannedChange(Change.CONFIG, icon.get_config().path, "a new rule config from the template")
+            for icon in self.library_icons
+            if not icon.get_config().exists()
+        ]
+        return Plan("Create library configs", self.user_config.name, changes)
+
+    def plan_update_icon_configs(self) -> Plan:
+        changes = [
+            PlannedChange(Change.CONFIG, setting.manager.config.path, "refreshed from the template")
+            for setting in self._settings
+        ]
+        return Plan("Update library configs", self.user_config.name, changes)
+
+    def plan_delete_icon_configs(self) -> Plan:
+        configs = [setting.manager.config for setting in self._settings]
+        return DeleteAction(None, configs).plan("Delete library configs", self.user_config.name)
+
+    def plan_archive_library(self) -> Plan:
+        changes: list[PlannedChange] = []
+        for setting in self._settings:
+            if not setting.is_empty():
+                continue
+            for file in setting.archive_files():
+                destination = ArchiveFolder.get_archive_folder(file).get_archive_path(file)
+                changes.append(PlannedChange(Change.ARCHIVE, file.path, f"to {destination}"))
+        return Plan("Archive library", self.user_config.name, changes)
 
     def setting_by_icon(self, icon: IconFile) -> IconSetting | None:
         """Find setting by icon file.

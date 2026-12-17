@@ -18,6 +18,7 @@ from icon_manager.interfaces.actions import Action, DeleteAction
 from icon_manager.interfaces.builder import FileCrawlerBuilder
 from icon_manager.interfaces.path import File, Folder, PathModel
 from icon_manager.library.models import IconSetting, LibraryIconFile
+from icon_manager.plan import Plan
 
 log = logging.getLogger(__name__)
 
@@ -81,10 +82,18 @@ class DesktopIniController(ContentController[DesktopIniFile]):
         files = files_by_extension(folders, extensions)
         self.desktop_files = self.builder.build_models(files)
 
+    def plan_delete_content(self) -> Plan:
+        """What delete_content would remove, from the same entries it uses."""
+        return self._delete_action().plan("Delete desktop.ini files", self.user_config.name)
+
     @execution_action(message="Deleted DESKTOP.INI-files")
-    def delete_content(self) -> Action:
+    def _delete_action(self) -> DesktopDeleteAction:
+        """The action both delete_content and plan_delete_content work from."""
         checker = DesktopFileChecker(TextLineSource())
-        action = DesktopDeleteAction(self.user_config.name, self.desktop_files, checker)
+        return DesktopDeleteAction(self.user_config.name, self.desktop_files, checker)
+
+    def delete_content(self) -> Action:
+        action = self._delete_action()
         action.execute()
         return action
 

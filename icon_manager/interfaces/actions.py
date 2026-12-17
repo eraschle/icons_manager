@@ -13,6 +13,7 @@ from icon_manager.helpers.string import (
     prefix_value,
 )
 from icon_manager.interfaces.path import PathModel
+from icon_manager.plan import Change, Plan, PlannedChange
 
 log = logging.getLogger(__name__)
 
@@ -194,3 +195,12 @@ class DeleteAction(Action[PathModel]):
             Path entry to delete.
         """
         entry.remove()
+
+    def plan(self, operation: str, config_name: str) -> Plan:
+        """What this action would delete, without deleting it.
+
+        Uses the same can_execute the deletion does, so a dry run and a real
+        run agree on which entries are even eligible.
+        """
+        changes = [PlannedChange(Change.REMOVE, entry.path) for entry in self.entries if self.can_execute(entry)]
+        return Plan(operation, config_name, changes)

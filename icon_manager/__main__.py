@@ -12,6 +12,7 @@ from icon_manager.helpers.logs import log_time
 from icon_manager.helpers.resource import app_config_template_path
 from icon_manager.interfaces.path import ConfigFile
 from icon_manager.interfaces.prompt import ConsolePrompt, UserPrompt
+from icon_manager.plan import Plan, plan_report
 from icon_manager.problems import ConfigProblem, Severity, problem_report
 from icon_manager.rules.factory.manager import ExcludeManagerFactory
 from icon_manager.services.app_service import IconsAppService
@@ -85,6 +86,12 @@ def build_parser() -> argparse.ArgumentParser:
         "-v",
         action="store_true",
         help='Moves the library configs without rules into subfolder "archive"',
+    )
+    parser.add_argument(
+        "--dry-run",
+        "-n",
+        action="store_true",
+        help="Reports what would be written or deleted, and changes nothing",
     )
     parser.add_argument(
         "--check",
@@ -161,6 +168,29 @@ def report(problems: Sequence[ConfigProblem]) -> int:
     return 1 if errors else 0
 
 
+# Every writing option and the preview that covers it. A dry run that
+# silently skipped an option would be worse than none, so the table is the
+# single source for both the real run and the preview, and
+# test_cli_behaviour asserts that nothing writes without an entry here.
+LIBRARY_OPERATIONS: tuple[tuple[str, str, str], ...] = (
+    ("create", "create_library_configs", "plan_create_icon_configs"),
+    ("update", "update_library_configs", "plan_update_icon_configs"),
+    ("archive", "archive_icons_and_configs", "plan_archive_library"),
+    ("delete", "delete_library_configs", "plan_delete_icon_configs"),
+)
+
+CONTENT_OPERATIONS: tuple[tuple[str, str, str], ...] = (
+    ("delete", "delete_icon_settings", "plan_delete_content"),
+    ("re_create", "re_apply_matched_icons", "plan_re_apply_icons"),
+    ("create", "find_and_apply_matches", "plan_apply_matches"),
+)
+
+
+def requested(args: argparse.Namespace, operations: tuple[tuple[str, str, str], ...]) -> list[tuple[str, str]]:
+    """The (operation, preview) pairs the options ask for, in table order."""
+    return [(run, preview) for option, run, preview in operations if getattr(args, option)]
+
+
 def run_library_options(service: IconsAppService, args: argparse.Namespace) -> None:
     """Operations on the icon library itself.
 
@@ -168,14 +198,8 @@ def run_library_options(service: IconsAppService, args: argparse.Namespace) -> N
     a config, existing configs are refreshed against the template, icons
     without rules are archived, and only then are configs deleted.
     """
-    if args.create:
-        service.create_library_configs()
-    if args.update:
-        service.update_library_configs()
-    if args.archive:
-        service.archive_icons_and_configs()
-    if args.delete:
-        service.delete_library_configs()
+    for operation, _ in requested(args, LIBRARY_OPERATIONS):
+        getattr(service, operation)()
 
 
 def run_content_options(service: IconsAppService, args: argparse.Namespace) -> None:
@@ -187,16 +211,42 @@ def run_content_options(service: IconsAppService, args: argparse.Namespace) -> N
     service.setup_and_merge_user_service()
     if args.delete or args.re_create:
         service.find_existing_content()
-    if args.delete:
-        service.delete_icon_settings()
-    if args.re_create:
-        service.re_apply_matched_icons()
-    if args.create:
-        service.find_and_apply_matches()
+    for operation, _ in requested(args, CONTENT_OPERATIONS):
+        getattr(service, operation)()
+
+
+def plan_library_options(service: IconsAppService, args: argparse.Namespace) -> list[Plan]:
+    return [plan for _, preview in requested(args, LIBRARY_OPERATIONS) for plan in service.plan_for_each(preview)]
+
+
+def plan_content_options(service: IconsAppService, args: argparse.Namespace) -> list[Plan]:
+    """Preview the content options, reading the same state a real run does."""
+    service.setup_and_merge_user_service()
+    if args.delete or args.re_create:
+        service.find_existing_content()
+    return [plan for _, preview in requested(args, CONTENT_OPERATIONS) for plan in service.plan_for_each(preview)]
+
+
+def run_dry(service: IconsAppService, args: argparse.Namespace) -> None:
+    """Report what the requested options would do, and write nothing."""
+    service.setup()
+    service.create_settings()
+    if args.library:
+        plans = plan_library_options(service, args)
+    elif args.content:
+        plans = plan_content_options(service, args)
+    else:
+        log.warning("Nothing to do: pass --library or --content (see --help)")
+        return
+    report = plan_report(plans)
+    print(report if report else "Nothing would change")
 
 
 def run(service: IconsAppService, args: argparse.Namespace) -> None:
     """Read the icon library, then apply the requested options."""
+    if args.dry_run:
+        run_dry(service, args)
+        return
     service.setup()
     service.create_settings()
     if args.library:

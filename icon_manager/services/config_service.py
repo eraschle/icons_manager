@@ -12,6 +12,7 @@ from icon_manager.crawler.options import FilterOptions
 from icon_manager.helpers.decorator import execution
 from icon_manager.interfaces.path import Folder
 from icon_manager.library.controller import IconLibraryController
+from icon_manager.plan import Plan
 from icon_manager.rules.manager import ExcludeManager
 
 log = logging.getLogger(__name__)
@@ -115,6 +116,44 @@ class ConfigService:
         self.desktop.crawle_and_build_result(entries, settings)
         self.icon_folders.crawle_and_build_result(entries, settings)
         self.icon_files.crawle_and_build_result(entries, settings)
+
+    def plan_apply_matches(self) -> Plan:
+        """What find_and_apply_matches would write, without writing it.
+
+        Crawls and matches exactly as the real run does - that part only
+        reads - and then asks the action what it would do.
+        """
+        settings = self.settings.create_icon_settings(self._before_or_after)
+        options = RulesApplyOptions(self.exclude, self.user_config, settings)
+        entries = self.crawl_search_folders(options)
+        self.rules.search_and_find_matches(entries, settings)
+        return self.rules.plan_found_matches()
+
+    def plan_re_apply_icons(self) -> Plan:
+        """What re_apply_icons would write, from what is already on disk."""
+        controller = ReApplyController(self.settings, self.icon_folders)
+        return self.rules.plan_re_apply_matches(controller)
+
+    def plan_delete_content(self) -> Plan:
+        """What delete_content would remove, from the three controllers."""
+        changes = [
+            change
+            for controller in (self.desktop, self.icon_folders, self.icon_files)
+            for change in controller.plan_delete_content().changes
+        ]
+        return Plan("Delete content", self.user_config.name, changes)
+
+    def plan_create_icon_configs(self) -> Plan:
+        return self.settings.plan_create_icon_configs()
+
+    def plan_update_icon_configs(self) -> Plan:
+        return self.settings.plan_update_icon_configs()
+
+    def plan_delete_icon_configs(self) -> Plan:
+        return self.settings.plan_delete_icon_configs()
+
+    def plan_archive_library(self) -> Plan:
+        return self.settings.plan_archive_library()
 
     @execution(message="RE-Applied icons")
     def re_apply_icons(self):

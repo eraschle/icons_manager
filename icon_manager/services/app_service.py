@@ -10,6 +10,7 @@ from icon_manager.content.controller.icon_file import IconFileController
 from icon_manager.content.controller.icon_folder import IconFolderController
 from icon_manager.content.controller.rules_apply import RulesApplyController
 from icon_manager.library.controller import IconLibraryController
+from icon_manager.plan import Plan
 from icon_manager.services.config_service import ConfigService
 
 log = logging.getLogger(__name__)
@@ -105,3 +106,20 @@ class IconsAppService:
 
     def delete_icon_settings(self) -> None:
         self._for_each("delete_content", concurrent=True)
+
+    # --- previews ---------------------------------------------------------
+
+    def plan_for_each(self, operation: str) -> list[Plan]:
+        """The plan of ``operation`` for every user configuration.
+
+        The same string dispatch _for_each uses, so an operation cannot gain
+        a preview the fan-out does not know about, or the other way round -
+        ``test_cli_behaviour`` asserts that every option has both.
+        """
+        plans = []
+        for service in self.services:
+            try:
+                plans.append(getattr(service, operation)())
+            except Exception as exc:
+                log.error("%r Exception: %s", service.user_config, exc)
+        return plans

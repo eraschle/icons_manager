@@ -21,7 +21,24 @@ python -m icon_manager --content --re-create  # restore desktop.ini lost to OneD
 python -m icon_manager --content --delete     # remove what this tool wrote
 
 python -m icon_manager --check                # report config problems, change nothing
+python -m icon_manager --content --create --dry-run   # report what it would write
 ```
+
+`--dry-run` (`-n`) combines with any option and changes nothing:
+
+```
+[holdrio] Added Icons to Folders: 3 copy, 3 icon, 1 skip
+    icon     C:\workspace\myproject  icon projekt
+    copy     C:\workspace\myproject\__icon__\projekt.ico  from …\Icons\projekt.ico
+    icon     C:\workspace\myproject\docs  icon docs
+    skip     C:\workspace\docs  a desktop.ini this tool did not write
+```
+
+Each preview is produced by the same code that would carry the work out —
+the same `can_execute`, the same three-way `copy_icon` decision — so it
+cannot drift from the real run. Every writing option has one, which
+`tests/test_cli_behaviour.py` asserts: a dry run that silently skipped an
+option would be worse than none.
 
 `--check` reads every configuration file and the icon library and reports
 what is wrong, with the file and the key it came from:
@@ -285,7 +302,7 @@ before, which made one user config's rules apply to another's folders.
 
 ```bash
 uv sync --all-groups
-uv run pytest                      # 270 tests
+uv run pytest                      # 296 tests
 uv run pytest --cov=icon_manager   # ~89% coverage
 uv run ruff check icon_manager tests
 uv run ruff format icon_manager tests

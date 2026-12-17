@@ -12,6 +12,7 @@ from icon_manager.interfaces.actions import Action
 from icon_manager.interfaces.builder import FolderCrawlerBuilder
 from icon_manager.interfaces.path import Folder, FolderModel
 from icon_manager.library.models import IconSetting
+from icon_manager.plan import Plan
 from icon_manager.rules.manager import ExcludeManager
 
 log = logging.getLogger(__name__)
@@ -92,6 +93,14 @@ class RulesApplyController:
         action = CreateIconAction(self.folders, self.user_config)
         action.async_execute()
         return action
+
+    def plan_found_matches(self) -> Plan:
+        """What creating_found_matches would write, from the same action."""
+        return CreateIconAction(self.folders, self.user_config).plan()
+
+    def plan_re_apply_matches(self, controller: ReApplyController) -> Plan:
+        """What re_apply_matches would write, from the same action."""
+        return ReCreateIconAction(controller, self.user_config).plan()
 
     def re_apply_matches(self, controller: ReApplyController):
         action = ReCreateIconAction(controller, self.user_config)

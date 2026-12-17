@@ -10,6 +10,7 @@ from icon_manager.interfaces.actions import Action, DeleteAction
 from icon_manager.interfaces.builder import FileCrawlerBuilder
 from icon_manager.interfaces.path import File, Folder
 from icon_manager.library.models import IconSetting
+from icon_manager.plan import Plan
 
 log = logging.getLogger(__name__)
 
@@ -43,8 +44,16 @@ class IconFileController(ContentController[MatchedIconFile]):
         files = files_by_extension(folders, extensions)
         self.files = self.make_builder(settings).build_models(files)
 
+    def plan_delete_content(self) -> Plan:
+        """What delete_content would remove, from the same entries it uses."""
+        return self._delete_action().plan("Delete copied icons", self.user_config.name)
+
     @execution_action(message="Crawle & build icons (__icon__ folder)")
+    def _delete_action(self) -> DeleteAction:
+        """The action both delete_content and plan_delete_content work from."""
+        return DeleteAction(self.user_config.name, self.files)
+
     def delete_content(self) -> Action:
-        action = DeleteAction(self.user_config.name, self.files)
+        action = self._delete_action()
         action.execute()
         return action
