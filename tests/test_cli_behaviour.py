@@ -23,7 +23,16 @@ def called(service: Mock) -> list[str]:
 
 @pytest.fixture
 def service() -> Mock:
-    return Mock(spec=IconsAppService)
+    """A stand-in whose operations return results, as the real ones do.
+
+    Every operation returns a list of Result now, and run() collects them,
+    so a bare Mock would hand back something uniterable.
+    """
+    double = Mock(spec=IconsAppService)
+    for name in dir(IconsAppService):
+        if not name.startswith("_") and callable(getattr(IconsAppService, name, None)):
+            getattr(double, name).return_value = []
+    return double
 
 
 def dispatch(service: Mock, *argv: str) -> list[str]:

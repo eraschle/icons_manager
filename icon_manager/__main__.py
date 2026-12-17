@@ -11,8 +11,9 @@ from icon_manager.helpers.environment import get_converted_env_path
 from icon_manager.helpers.logs import log_time
 from icon_manager.helpers.resource import app_config_template_path
 from icon_manager.interfaces.path import ConfigFile
+from icon_manager.interfaces.progress import CancelToken, LoggingProgress
 from icon_manager.interfaces.prompt import ConsolePrompt, UserPrompt
-from icon_manager.plan import Plan, plan_report
+from icon_manager.plan import Plan, Result, plan_report, result_report
 from icon_manager.problems import ConfigProblem, Severity, problem_report
 from icon_manager.rules.factory.manager import ExcludeManagerFactory
 from icon_manager.services.app_service import IconsAppService
@@ -191,18 +192,17 @@ def requested(args: argparse.Namespace, operations: tuple[tuple[str, str, str], 
     return [(run, preview) for option, run, preview in operations if getattr(args, option)]
 
 
-def run_library_options(service: IconsAppService, args: argparse.Namespace) -> None:
+def run_library_options(service: IconsAppService, args: argparse.Namespace) -> list[Result]:
     """Operations on the icon library itself.
 
     Run in this order so a single invocation stays meaningful: new icons get
     a config, existing configs are refreshed against the template, icons
     without rules are archived, and only then are configs deleted.
     """
-    for operation, _ in requested(args, LIBRARY_OPERATIONS):
-        getattr(service, operation)()
+    return [result for operation, _ in requested(args, LIBRARY_OPERATIONS) for result in getattr(service, operation)()]
 
 
-def run_content_options(service: IconsAppService, args: argparse.Namespace) -> None:
+def run_content_options(service: IconsAppService, args: argparse.Namespace) -> list[Result]:
     """Operations on the searched folders.
 
     Deleting and re-applying both work from what is already on disk, so they
@@ -211,8 +211,7 @@ def run_content_options(service: IconsAppService, args: argparse.Namespace) -> N
     service.setup_and_merge_user_service()
     if args.delete or args.re_create:
         service.find_existing_content()
-    for operation, _ in requested(args, CONTENT_OPERATIONS):
-        getattr(service, operation)()
+    return [result for operation, _ in requested(args, CONTENT_OPERATIONS) for result in getattr(service, operation)()]
 
 
 def plan_library_options(service: IconsAppService, args: argparse.Namespace) -> list[Plan]:
@@ -242,19 +241,40 @@ def run_dry(service: IconsAppService, args: argparse.Namespace) -> None:
     print(report if report else "Nothing would change")
 
 
-def run(service: IconsAppService, args: argparse.Namespace) -> None:
-    """Read the icon library, then apply the requested options."""
+def run(service: IconsAppService, args: argparse.Namespace) -> int:
+    """Read the icon library, then apply the requested options.
+
+    Returns the exit code: non-zero when something the user asked for could
+    not be done. Failures used to reach only the log, so a run that wrote
+    nothing and a run that wrote everything ended the same way.
+    """
     if args.dry_run:
         run_dry(service, args)
-        return
+        return 0
     service.setup()
     service.create_settings()
     if args.library:
-        run_library_options(service, args)
+        results = run_library_options(service, args)
     elif args.content:
-        run_content_options(service, args)
+        results = run_content_options(service, args)
     else:
         log.warning("Nothing to do: pass --library or --content (see --help)")
+        return 0
+    return report_results(results)
+
+
+def report_results(results: Sequence[Result]) -> int:
+    """Print what happened and return the exit code it implies.
+
+    An empty list means nothing ran at all - a cancelled run breaks out
+    before the first configuration - and saying so beats printing nothing.
+    """
+    if not results:
+        print("Nothing was done")
+        return 0
+    print(result_report(results))
+    failed = sum(len(result.failures()) for result in results)
+    return 1 if failed else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -264,9 +284,19 @@ def main(argv: list[str] | None = None) -> int:
         # before get_service(), which would create templates and ask for paths
         return run_check()
     start_time = datetime.now()
-    run(get_service(), args)
+    service = get_service()
+    cancel = CancelToken()
+    service.reporting_to(LoggingProgress(log), cancel)
+    try:
+        code = run(service, args)
+    except KeyboardInterrupt:
+        # the handler only sets the flag; the loops notice it and the run
+        # finishes with what it managed, rather than dying mid-write
+        cancel.cancel()
+        log.warning("Stopping: finishing the folder in progress")
+        code = 1
     log.info(log_time("Execution-Time".upper(), start_time))
-    return 0
+    return code
 
 
 if __name__ == "__main__":

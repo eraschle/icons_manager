@@ -1,4 +1,7 @@
-"""What an operation would do, before it does it.
+"""What an operation would do, and what it did.
+
+Both sides share the :class:`Change` vocabulary, because "would write an
+icon here" and "wrote an icon here" are the same statement in two tenses.
 
 A top-level module for the same reason as :mod:`icon_manager.problems`: both
 the icon library and the content controllers describe their work with it,
@@ -77,6 +80,73 @@ class Plan:
 
     def writes_anything(self) -> bool:
         return any(change.change is not Change.SKIP for change in self.changes)
+
+
+class Outcome(StrEnum):
+    """How one attempted change turned out."""
+
+    DONE = "done"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+@dataclass(frozen=True)
+class AppliedChange:
+    """One thing an operation actually did, or did not.
+
+    ``detail`` carries the failure's reason or the reason nothing happened,
+    which used to go only into a log line and never reached the caller.
+    """
+
+    change: Change
+    path: str
+    outcome: Outcome
+    detail: str = ""
+
+    def __str__(self) -> str:
+        suffix = f"  {self.detail}" if self.detail else ""
+        return f"{self.outcome.value:8} {self.change.value:8} {self.path}{suffix}"
+
+
+@dataclass(frozen=True)
+class Result:
+    """What one operation did, for one user configuration."""
+
+    operation: str
+    config_name: str
+    changes: Sequence[AppliedChange] = field(default_factory=tuple)
+
+    def counts(self) -> dict[Outcome, int]:
+        counted: dict[Outcome, int] = {}
+        for change in self.changes:
+            counted[change.outcome] = counted.get(change.outcome, 0) + 1
+        return counted
+
+    def failures(self) -> Sequence[AppliedChange]:
+        return [change for change in self.changes if change.outcome is Outcome.FAILED]
+
+    def done(self) -> Sequence[AppliedChange]:
+        return [change for change in self.changes if change.outcome is Outcome.DONE]
+
+    def succeeded(self) -> bool:
+        return not self.failures()
+
+
+def result_report(results: Sequence[Result], failures_only: bool = True) -> str:
+    """The results as lines, grouped by configuration and operation.
+
+    Only the failures are listed by default: a successful run of several
+    thousand folders has nothing to say about each one, and the counts carry
+    what there is to know.
+    """
+    lines: list[str] = []
+    for result in results:
+        counts = result.counts()
+        summary = ", ".join(f"{count} {outcome.value}" for outcome, count in sorted(counts.items()))
+        lines.append(f"[{result.config_name}] {result.operation}: {summary or 'nothing to do'}")
+        shown = result.failures() if failures_only else result.changes
+        lines.extend(f"    {change}" for change in shown)
+    return "\n".join(lines)
 
 
 def plan_report(plans: Sequence[Plan]) -> str:

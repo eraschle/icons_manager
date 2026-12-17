@@ -7,7 +7,7 @@ from icon_manager.interfaces.actions import DeleteAction
 from icon_manager.interfaces.builder import FileCrawlerBuilder, ModelBuilder
 from icon_manager.interfaces.path import File, FileModel, JsonFile, PathModel
 from icon_manager.library.models import ArchiveFolder, IconFile, IconSetting, LibraryIconFile
-from icon_manager.plan import Change, Plan, PlannedChange
+from icon_manager.plan import AppliedChange, Change, Outcome, Plan, PlannedChange, Result
 from icon_manager.rules.factory.manager import RuleManagerFactory
 from icon_manager.rules.manager import RuleManager
 
@@ -239,40 +239,58 @@ class IconLibraryController:
         for setting in self._settings:
             setting.manager.clean_empty()
 
-    def create_icon_configs(self):
+    def create_icon_configs(self) -> Result:
         """Create configuration files for icons that don't have them."""
         template = JsonFile(icon_setting_template_path())
+        changes: list[AppliedChange] = []
         for icon_file in self.library_icons:
             icon_config = icon_file.get_config()
             if icon_config.exists():
                 continue
-            template.copy_to(icon_config)
-            log.info(f"Created template for {icon_file.name_wo_extension}")
+            changes.append(self._attempt(Change.CONFIG, icon_config.path, template.copy_to, icon_config))
+        return Result("Create library configs", self.user_config.name, changes)
 
-    def update_icon_configs(self):
+    def update_icon_configs(self) -> Result:
         """Update all icon configuration files with template data."""
         template = JsonFile(icon_setting_template_path())
-        for setting in self._settings:
-            self.builder.update_config(setting, template)
+        changes = [
+            self._attempt(Change.CONFIG, setting.manager.config.path, self.builder.update_config, setting, template)
+            for setting in self._settings
+        ]
+        return Result("Update library configs", self.user_config.name, changes)
 
-    def delete_icon_configs(self):
+    def delete_icon_configs(self) -> Result:
         """Delete all icon configuration files."""
         configs = [setting.manager.config for setting in self._settings]
         action = DeleteAction(None, configs)
         action.execute()
-        if not action.any_executed():
-            return
-        log.info(action.get_log_message(RuleManager))
+        if action.any_executed():
+            log.info(action.get_log_message(RuleManager))
+        return action.result("Delete library configs")
 
-    def archive_library(self):
+    def archive_library(self) -> Result:
         """Archive empty settings in the library."""
+        changes: list[AppliedChange] = []
         for setting in self._settings:
             if not setting.is_empty():
                 continue
-            archive_files = setting.archive_files()
-            for file in archive_files:
-                self.archive_file(file)
-            log.info(f"Archive {len(archive_files)} of {setting.name}")
+            for file in setting.archive_files():
+                changes.append(self._attempt(Change.ARCHIVE, file.path, self.archive_file, file))
+        return Result("Archive library", self.user_config.name, changes)
+
+    @staticmethod
+    def _attempt(change: Change, path: str, write, *args) -> AppliedChange:
+        """Carry out one write and say how it turned out.
+
+        The library wrote without an Action, so a failing copy ended the
+        whole operation and the caller learned nothing about it.
+        """
+        try:
+            write(*args)
+        except Exception as ex:
+            log.exception("%s: %s", path, ex)
+            return AppliedChange(change, path, Outcome.FAILED, str(ex))
+        return AppliedChange(change, path, Outcome.DONE)
 
     def archive_file(self, file: FileModel):
         """Archive a single file.

@@ -11,8 +11,9 @@ from icon_manager.helpers.string import ALIGN_LEFT, prefix_value
 from icon_manager.interfaces.actions import Action
 from icon_manager.interfaces.builder import FolderCrawlerBuilder
 from icon_manager.interfaces.path import Folder, FolderModel
+from icon_manager.interfaces.progress import Cancellation, NeverCancelled, NoProgress, ProgressSink
 from icon_manager.library.models import IconSetting
-from icon_manager.plan import Plan
+from icon_manager.plan import Plan, Result
 from icon_manager.rules.manager import ExcludeManager
 
 log = logging.getLogger(__name__)
@@ -62,6 +63,7 @@ class RulesApplyOptions(FilterOptions):
         exclude: ExcludeManager,
         user_config: UserConfig,
         settings: Sequence[IconSetting] = (),
+        cancellation: Cancellation | None = None,
     ) -> None:
         super().__init__(
             exclude,
@@ -71,6 +73,7 @@ class RulesApplyOptions(FilterOptions):
             # the icon rules inspect folder contents too, so the crawler has
             # to read as deep as the deepest rule asks for
             inspect_depth=FilterOptions.inspect_depth_for(exclude, *(setting.manager for setting in settings)),
+            cancellation=cancellation,
         )
 
 
@@ -83,6 +86,8 @@ class RulesApplyController:
         self.user_config = user_config
         self.make_builder = make_builder
         self.folders: list[MatchedRuleFolder] = []
+        self.progress: ProgressSink = NoProgress()
+        self.cancellation: Cancellation = NeverCancelled()
 
     @execution(message="Searched for matches", start_message="Searching for matches")
     def search_and_find_matches(self, folders: list[Folder], settings: Sequence[IconSetting]):
@@ -91,7 +96,7 @@ class RulesApplyController:
     @execution_action(message="Created matched icons", start_message="Creating matched icons")
     def creating_found_matches(self, exclude: ExcludeManager) -> Action:
         action = CreateIconAction(self.folders, self.user_config)
-        action.async_execute()
+        action.reporting_to(self.progress, self.cancellation).async_execute()
         return action
 
     def plan_found_matches(self) -> Plan:
@@ -102,9 +107,9 @@ class RulesApplyController:
         """What re_apply_matches would write, from the same action."""
         return ReCreateIconAction(controller, self.user_config).plan()
 
-    def re_apply_matches(self, controller: ReApplyController):
+    def re_apply_matches(self, controller: ReApplyController) -> Result:
         action = ReCreateIconAction(controller, self.user_config)
-        action.execute()
-        if not action.any_executed():
-            return
-        log.info(action.get_log_message(MatchedRuleFolder))
+        action.reporting_to(self.progress, self.cancellation).execute()
+        if action.any_executed():
+            log.info(action.get_log_message(MatchedRuleFolder))
+        return action.result()

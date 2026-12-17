@@ -80,6 +80,8 @@ def _crawl(path: str, parent: Folder | None, options: FilterOptions, inherited_d
     Returns None for a folder that is skipped, so it never reaches the icon
     rules and its subtree is never read.
     """
+    if options.cancellation.is_cancelled():
+        return None
     current = Folder.from_path(path, parent)
     child_dirs = _attach_children(path, current)
     if options.inspect_depth > 0:
@@ -112,6 +114,8 @@ def _walk_children(
     """
     kept = []
     for entry in child_dirs:
+        if options.cancellation.is_cancelled():
+            break
         if is_skipped_name(entry.name, options):
             continue
         folder = _crawl(entry.path, parent, options, child_depth)
@@ -131,6 +135,8 @@ def crawl_search_folders(name: str, roots: Sequence[SearchFolder], options: Filt
     """
     crawled = []
     for root in roots:
+        if options.cancellation.is_cancelled():
+            break
         folder = _crawl_root(name, root, options)
         if folder is not None:
             crawled.append(folder)
@@ -138,6 +144,8 @@ def crawl_search_folders(name: str, roots: Sequence[SearchFolder], options: Filt
 
 
 def _crawl_root(name: str, root: SearchFolder, options: FilterOptions) -> Folder | None:
+    if options.cancellation.is_cancelled():
+        return None
     current = Folder.from_path(root.path, None)
     child_dirs = _attach_children(root.path, current)
     if options.inspect_depth > 0:

@@ -1,5 +1,6 @@
 from collections.abc import Iterable
 
+from icon_manager.interfaces.progress import Cancellation, NeverCancelled
 from icon_manager.rules.base import DepthAware
 from icon_manager.rules.manager import ExcludeManager
 
@@ -38,6 +39,10 @@ class FilterOptions:
         ``clean_project``, ``clean_recursive``) were never anything but True
         in production, and the only method that read them,
         ``no_filter_options()``, had no caller.
+    cancellation
+        Asked before each folder whether to stop. The crawl is the long
+        phase before anything is written, so a cancel that only took effect
+        afterwards would not feel like one.
     inspect_depth
         Extra levels the crawler must read below a folder it stops at, so a
         ``contains_file`` or ``contains_folder`` rule with a ``level`` above
@@ -64,12 +69,14 @@ class FilterOptions:
         project_markers: Iterable[str] = (),
         project_depth: int = DEFAULT_PROJECT_DEPTH,
         inspect_depth: int = 0,
+        cancellation: Cancellation | None = None,
     ) -> None:
         self.exclude = exclude
         self.skip_names = frozenset(skip_names)
         self.project_markers = frozenset(project_markers)
         self.project_depth = max(project_depth, 0)
         self.inspect_depth = max(inspect_depth, 0)
+        self.cancellation: Cancellation = cancellation or NeverCancelled()
 
     def filters_nothing(self) -> bool:
         """Whether these options would leave every crawled folder untouched."""

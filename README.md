@@ -284,6 +284,23 @@ match against them. `PathModel`/`FileModel`/`FolderModel` wrap a single path
 with the operations that touch the disk. The crawler produces the first, the
 content controllers act through the second.
 
+**Every operation says what it did.** An operation returns a `Result`: one
+`AppliedChange` per path, each `done`, `failed` or `skipped`, with the
+reason. The command line prints the counts and lists the failures, and exits
+non-zero if there were any. They returned `None` before, so the failures
+reached only the log — and the counts in that log were attempts, not
+successes.
+
+**Progress and cancellation are interfaces too.** `interfaces/progress.py`
+has `ProgressSink` (how far it has got) and `Cancellation` (whether to
+stop), separately: an action knows it has 3980 entries, the crawler cannot
+know how many folders there are without walking them, and both have to be
+able to stop. The defaults do nothing, so nothing has to pass either. A
+cancelled run returns what it managed rather than raising — on the command
+line, Ctrl+C sets the flag and the run finishes the folder it is on. `-n`
+and the crawl both honour it, which matters because the crawl is the long
+phase before anything is written.
+
 **The questions are an interface, not an `input()` call.** Loading a
 configuration can run into three things it cannot decide: where the user
 configs live, whether to look somewhere else, and what to call a new one.
@@ -302,7 +319,7 @@ before, which made one user config's rules apply to another's folders.
 
 ```bash
 uv sync --all-groups
-uv run pytest                      # 296 tests
+uv run pytest                      # 334 tests
 uv run pytest --cov=icon_manager   # ~89% coverage
 uv run ruff check icon_manager tests
 uv run ruff format icon_manager tests

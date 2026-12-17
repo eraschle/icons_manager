@@ -11,8 +11,9 @@ from icon_manager.crawler.crawler import crawl_search_folders, crawling_folders,
 from icon_manager.crawler.options import FilterOptions
 from icon_manager.helpers.decorator import execution
 from icon_manager.interfaces.path import Folder
+from icon_manager.interfaces.progress import Cancellation, NeverCancelled, NoProgress, ProgressSink
 from icon_manager.library.controller import IconLibraryController
-from icon_manager.plan import Plan
+from icon_manager.plan import Plan, Result
 from icon_manager.rules.manager import ExcludeManager
 
 log = logging.getLogger(__name__)
@@ -43,6 +44,15 @@ class ConfigService:
         self.rules = rules
         self.__exclude: ExcludeManager | None = None
         self._before_or_after: set[str] = set()
+        self.progress: ProgressSink = NoProgress()
+        self.cancellation: Cancellation = NeverCancelled()
+
+    def reporting_to(self, progress: ProgressSink, cancellation: Cancellation) -> None:
+        """Report progress and honour cancellation across this config's work."""
+        self.progress = progress
+        self.cancellation = cancellation
+        self.rules.progress = progress
+        self.rules.cancellation = cancellation
 
     @property
     def exclude(self) -> ExcludeManager:
@@ -58,17 +68,17 @@ class ConfigService:
         content = crawling_icons(self.user_config.icons_path, extensions)
         self.settings.create_settings(content)
 
-    def create_icon_configs(self):
-        self.settings.create_icon_configs()
+    def create_icon_configs(self) -> Result:
+        return self.settings.create_icon_configs()
 
-    def update_icon_configs(self):
-        self.settings.update_icon_configs()
+    def update_icon_configs(self) -> Result:
+        return self.settings.update_icon_configs()
 
-    def delete_icon_configs(self):
-        self.settings.delete_icon_configs()
+    def delete_icon_configs(self) -> Result:
+        return self.settings.delete_icon_configs()
 
-    def archive_library(self):
-        self.settings.archive_library()
+    def archive_library(self) -> Result:
+        return self.settings.archive_library()
 
     def update_before_and_after(self, before_and_after: Iterable[str]):
         """Merge the application-wide before/after affixes into this config's."""
@@ -86,14 +96,14 @@ class ConfigService:
         self.__exclude = exclude
 
     @execution(message="Found & applied icons", start_message="Start find & apply icons")
-    def find_and_apply_matches(self):
+    def find_and_apply_matches(self) -> Result:
         """Crawl the search folders, match them against the icon settings and
         write a desktop.ini for every match."""
         settings = self.settings.create_icon_settings(self._before_or_after)
-        options = RulesApplyOptions(self.exclude, self.user_config, settings)
+        options = RulesApplyOptions(self.exclude, self.user_config, settings, self.cancellation)
         entries = self.crawl_search_folders(options)
         self.rules.search_and_find_matches(entries, settings)
-        self.rules.creating_found_matches(self.exclude)
+        return self.rules.creating_found_matches(self.exclude).result()
 
     @execution(message="Crawled search folders", start_message="Crawling search folders")
     def crawl_search_folders(self, options: FilterOptions) -> list[Folder]:
@@ -124,7 +134,7 @@ class ConfigService:
         reads - and then asks the action what it would do.
         """
         settings = self.settings.create_icon_settings(self._before_or_after)
-        options = RulesApplyOptions(self.exclude, self.user_config, settings)
+        options = RulesApplyOptions(self.exclude, self.user_config, settings, self.cancellation)
         entries = self.crawl_search_folders(options)
         self.rules.search_and_find_matches(entries, settings)
         return self.rules.plan_found_matches()
@@ -156,18 +166,21 @@ class ConfigService:
         return self.settings.plan_archive_library()
 
     @execution(message="RE-Applied icons")
-    def re_apply_icons(self):
+    def re_apply_icons(self) -> Result:
         """Re-write desktop.ini for folders that still have a copied icon.
 
         OneDrive synchronisation drops the desktop.ini but keeps the
         __icon__ folder, so the icon can be restored without crawling rules.
         """
         controller = ReApplyController(self.settings, self.icon_folders)
-        self.rules.re_apply_matches(controller)
+        return self.rules.re_apply_matches(controller)
 
     @execution(message="Deleted content", start_message="Start delete content")
-    def delete_content(self):
+    def delete_content(self) -> Result:
         """Remove everything this tool wrote, found by :meth:`find_existing_content`."""
-        self.desktop.delete_content()
-        self.icon_folders.delete_content()
-        self.icon_files.delete_content()
+        changes = [
+            change
+            for controller in (self.desktop, self.icon_folders, self.icon_files)
+            for change in controller.delete_content().result().changes
+        ]
+        return Result("Delete content", self.user_config.name, changes)
