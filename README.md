@@ -267,6 +267,15 @@ match against them. `PathModel`/`FileModel`/`FolderModel` wrap a single path
 with the operations that touch the disk. The crawler produces the first, the
 content controllers act through the second.
 
+**The questions are an interface, not an `input()` call.** Loading a
+configuration can run into three things it cannot decide: where the user
+configs live, whether to look somewhere else, and what to call a new one.
+`interfaces/prompt.py` states them as `UserPrompt` and the caller decides
+who answers — `ConsolePrompt` on the command line, `NoPrompt` for `--check`
+and anything else without a terminal, `ScriptedPrompt` in tests, a dialog
+later. They used to be `input()` calls inside `AppConfigFactory`, so reading
+a configuration file was something only a terminal could do.
+
 **Per-configuration state stays per configuration.** Builders are
 constructed in `__init__` rather than as default argument values, and the
 excluded/project folder names travel in `FilterOptions`. Both were shared
@@ -276,7 +285,7 @@ before, which made one user config's rules apply to another's folders.
 
 ```bash
 uv sync --all-groups
-uv run pytest                      # 248 tests
+uv run pytest                      # 270 tests
 uv run pytest --cov=icon_manager   # ~89% coverage
 uv run ruff check icon_manager tests
 uv run ruff format icon_manager tests

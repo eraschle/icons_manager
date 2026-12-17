@@ -16,6 +16,7 @@ from icon_manager.data.json_source import JsonSource
 from icon_manager.helpers import resource
 from icon_manager.helpers.environment import get_converted_env_path
 from icon_manager.interfaces.path import ConfigFile, JsonFile
+from icon_manager.interfaces.prompt import NoPrompt, PromptNotAvailableError
 from icon_manager.rules.base import FolderAction
 from icon_manager.rules.factory.manager import ExcludeManagerFactory
 from tests.conftest import write_json
@@ -202,10 +203,11 @@ class TestReadingTheAppConfig:
         config_folder = tmp_path / "empty"
         config_folder.mkdir()
         app_file = write_json(config_folder / AppConfigFactory.APP_CONFIG_NAME, {"user_configs": str(config_folder)})
-        factory = AppConfigFactory(JsonSource(), ExcludeManagerFactory(JsonSource()))
+        factory = AppConfigFactory(JsonSource(), ExcludeManagerFactory(JsonSource()), NoPrompt("a test"))
 
-        # the interactive fallback asks the user; without a terminal it fails
-        with pytest.raises((ValueError, OSError, EOFError)):
+        # it used to catch EOFError too: input() hitting a closed stdin under
+        # pytest, which says nothing about the configuration being wrong
+        with pytest.raises(PromptNotAvailableError, match="Change path"):
             factory.create(ConfigFile(str(app_file)))
 
 

@@ -1,6 +1,7 @@
 import argparse
 import logging
 import sys
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -10,6 +11,8 @@ from icon_manager.helpers.environment import get_converted_env_path
 from icon_manager.helpers.logs import log_time
 from icon_manager.helpers.resource import app_config_template_path
 from icon_manager.interfaces.path import ConfigFile
+from icon_manager.interfaces.prompt import ConsolePrompt, UserPrompt
+from icon_manager.problems import ConfigProblem, Severity, problem_report
 from icon_manager.rules.factory.manager import ExcludeManagerFactory
 from icon_manager.services.app_service import IconsAppService
 from icon_manager.validation.configs import (
@@ -18,7 +21,6 @@ from icon_manager.validation.configs import (
     validate_config_folder,
     validate_library,
 )
-from icon_manager.validation.problems import Severity, problem_report
 
 log = logging.getLogger(__name__)
 
@@ -96,9 +98,9 @@ def get_namespace_from_args(argv: list[str] | None = None) -> argparse.Namespace
     return build_parser().parse_args(argv)
 
 
-def get_app_config(config_file: ConfigFile) -> AppConfig:
+def get_app_config(config_file: ConfigFile, prompt: UserPrompt | None = None) -> AppConfig:
     exclude_factory = ExcludeManagerFactory(JsonSource())
-    factory = AppConfigFactory(JsonSource(), exclude_factory)
+    factory = AppConfigFactory(JsonSource(), exclude_factory, prompt)
     config = factory.create(config_file)
     config.validate()
     return config
@@ -109,18 +111,14 @@ def get_service() -> IconsAppService:
     if not app_config.exists():
         app_template = ConfigFile(app_config_template_path())
         app_template.copy_to(app_config)
-    app_config = get_app_config(app_config)
+    # the composition root: the command line has a terminal, so it can ask
+    app_config = get_app_config(app_config, ConsolePrompt())
     service = IconsAppService(app_config)
     return service
 
 
 def config_folder_of(app_config: ConfigFile) -> Path | None:
-    """The folder holding the user configs, read straight from the app config.
-
-    Deliberately not through AppConfigFactory: that one asks the user for a
-    path on stdin when something is missing, which is the wrong thing to do
-    while reporting problems.
-    """
+    """The folder holding the user configs, read from the app config."""
     content, _ = read_json(Path(app_config.path))
     folder = (content or {}).get(AppConfigs.USER_CONFIGS.value)
     return Path(folder) if isinstance(folder, str) and folder else None
@@ -129,17 +127,21 @@ def config_folder_of(app_config: ConfigFile) -> Path | None:
 def run_check() -> int:
     """Report what is wrong with the configuration, and change nothing.
 
+    Deliberately not through AppConfigFactory, even now that it takes a
+    NoPrompt: create() writes the application configuration back and can put
+    templates on disk, and a check has to leave everything as it found it.
+    Reading one key is the whole of what it needs.
+
     Returns the exit code: non-zero when something would stop a real run.
     """
     app_config = AppConfigFactory.app_config_file()
     if not app_config.exists():
-        print(f"No application configuration at {app_config.path}")
-        return 1
+        return report([ConfigProblem(app_config.name, "", "the application configuration does not exist")])
 
     folder = config_folder_of(app_config)
     if folder is None:
-        print(f'{app_config.path}: "{AppConfigs.USER_CONFIGS.value}" is missing or empty')
-        return 1
+        location = AppConfigs.USER_CONFIGS.value
+        return report([ConfigProblem(app_config.name, location, "is missing or empty; it names the config folder")])
 
     problems = list(validate_config_folder(folder, AppConfigFactory.EXCLUDE_NAME, AppConfigFactory.APP_CONFIG_NAME))
     for library in libraries_of(folder, AppConfigFactory.EXCLUDE_NAME, AppConfigFactory.APP_CONFIG_NAME):
@@ -148,10 +150,14 @@ def run_check() -> int:
     if not problems:
         print(f"No problems found in {folder}")
         return 0
+    return report(problems)
+
+
+def report(problems: Sequence[ConfigProblem]) -> int:
+    """Print the problems and return the exit code they imply."""
     print(problem_report(problems))
     errors = sum(1 for problem in problems if problem.severity is Severity.ERROR)
-    warnings = len(problems) - errors
-    print(f"\n{errors} error(s), {warnings} warning(s)")
+    print(f"\n{errors} error(s), {len(problems) - errors} warning(s)")
     return 1 if errors else 0
 
 

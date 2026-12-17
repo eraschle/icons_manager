@@ -1,7 +1,12 @@
 """What is wrong with a configuration file, as data rather than an exception.
 
-This package carries the same name as one that was deleted earlier in the
-refactoring, and takes the opposite approach. That one was a framework of
+A top-level module because both sides of the layering need it: ``rules``
+raises ConfigFileError while building, ``validation`` collects
+ConfigProblems while checking, and neither may import the other. It imports
+nothing itself.
+
+An earlier version of this lived inside ``validation/`` and took the
+opposite approach. That one was a framework of
 validators traversing already-built rule objects - by which point the file,
 the section and the key the value came from are gone, so it could never
 produce a message worth reading, and nothing ever called it.

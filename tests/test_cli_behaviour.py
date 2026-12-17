@@ -7,6 +7,7 @@ A spec'd double catches that: a call to a method IconsAppService does not
 have raises here.
 """
 
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -121,3 +122,104 @@ class TestShortOptions:
     )
     def test_the_short_form_dispatches_like_the_long_one(self, service: Mock, argv, expected: str):
         assert expected in dispatch(service, *argv)
+
+
+class TestTheCheckOption:
+    """--check reports and exits; it never touches the service."""
+
+    def test_it_does_not_build_a_service(self, service: Mock, monkeypatch):
+        # get_service() creates templates and would ask for paths, so --check
+        # has to return before it
+        import icon_manager.__main__ as entry
+
+        monkeypatch.setattr(entry, "get_service", lambda: pytest.fail("--check must not build a service"))
+        monkeypatch.setattr(entry, "run_check", lambda: 0)
+
+        assert entry.main(["--check"]) == 0
+        assert called(service) == []
+
+    def test_a_missing_app_config_is_reported_as_a_problem(self, tmp_path: Path, monkeypatch, capsys):
+        import icon_manager.__main__ as entry
+        from icon_manager.interfaces.path import ConfigFile
+
+        missing = ConfigFile(str(tmp_path / "app_config.config"))
+        monkeypatch.setattr(entry.AppConfigFactory, "app_config_file", classmethod(lambda cls, *a: missing))
+
+        code = entry.run_check()
+
+        assert code == 1
+        assert "does not exist" in capsys.readouterr().out
+
+    def test_a_sound_configuration_exits_zero(
+        self, tmp_path: Path, library: Path, workspace: Path, monkeypatch, capsys
+    ):
+        import icon_manager.__main__ as entry
+        from icon_manager.interfaces.path import ConfigFile
+        from tests.conftest import add_icon, write_json
+
+        configs = tmp_path / "configs"
+        add_icon(library, "docs", name={"rules": [{"equals": ["docs"]}]})
+        write_json(
+            configs / "me.config",
+            {"config": {"icons_path": str(library), "search_folders": [{"path": str(workspace)}]}},
+        )
+        app_file = write_json(configs / "app_config.config", {"user_configs": str(configs)})
+        monkeypatch.setattr(
+            entry.AppConfigFactory, "app_config_file", classmethod(lambda cls, *a: ConfigFile(str(app_file)))
+        )
+
+        code = entry.run_check()
+
+        assert code == 0
+        assert "No problems found" in capsys.readouterr().out
+
+    def test_an_error_exits_non_zero_and_a_warning_does_not(
+        self, tmp_path: Path, library: Path, workspace: Path, monkeypatch
+    ):
+        import icon_manager.__main__ as entry
+        from icon_manager.interfaces.path import ConfigFile
+        from tests.conftest import write_json
+
+        configs = tmp_path / "configs"
+        write_json(
+            configs / "me.config",
+            {"config": {"icons_path": str(library), "search_folders": [{"path": str(workspace)}]}},
+        )
+        app_file = write_json(configs / "app_config.config", {"user_configs": str(configs)})
+        monkeypatch.setattr(
+            entry.AppConfigFactory, "app_config_file", classmethod(lambda cls, *a: ConfigFile(str(app_file)))
+        )
+
+        # a bare string value is a warning: reported, but the run would work
+        (library / "warn.ico").write_bytes(b"\x00")
+        write_json(library / "warn.json", {"config": {"name": {"rules": [{"equals": "docs"}]}}})
+        assert entry.run_check() == 0
+
+        # an unknown operator is an error
+        write_json(
+            library / "warn.json",
+            {"config": {"name": {"rules": [{"equals": ["docs"], "operator": "nope"}]}}},
+        )
+        assert entry.run_check() == 1
+
+    def test_it_writes_nothing(self, tmp_path: Path, library: Path, workspace: Path, monkeypatch):
+        import icon_manager.__main__ as entry
+        from icon_manager.interfaces.path import ConfigFile
+        from tests.conftest import add_icon, write_json
+
+        configs = tmp_path / "configs"
+        add_icon(library, "docs", name={"rules": [{"equals": ["docs"]}]})
+        write_json(
+            configs / "me.config",
+            {"config": {"icons_path": str(library), "search_folders": [{"path": str(workspace)}]}},
+        )
+        app_file = write_json(configs / "app_config.config", {"user_configs": str(configs)})
+        monkeypatch.setattr(
+            entry.AppConfigFactory, "app_config_file", classmethod(lambda cls, *a: ConfigFile(str(app_file)))
+        )
+        before = {path: path.read_bytes() for path in sorted(tmp_path.rglob("*")) if path.is_file()}
+
+        entry.run_check()
+
+        after = {path: path.read_bytes() for path in sorted(tmp_path.rglob("*")) if path.is_file()}
+        assert after == before, "a check must leave everything as it found it"

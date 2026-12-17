@@ -7,6 +7,7 @@ from icon_manager.data.base import Source
 from icon_manager.data.json_source import JsonSource
 from icon_manager.helpers.resource import exclude_rules_template_path
 from icon_manager.interfaces.path import ConfigFile, JsonFile
+from icon_manager.problems import ConfigFileError
 from icon_manager.rules.base import FolderAction, FolderMatcher, Operator, RuleAttribute
 from icon_manager.rules.factory.rules import (
     ConfigKeys,
@@ -20,7 +21,6 @@ from icon_manager.rules.manager import (
     ExcludeRule,
     RuleManager,
 )
-from icon_manager.validation.problems import ConfigFileError
 
 DEFAULT_ORDER = 5
 

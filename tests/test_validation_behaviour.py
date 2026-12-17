@@ -11,18 +11,18 @@ from pathlib import Path
 import pytest
 
 from icon_manager.interfaces.path import JsonFile
+from icon_manager.problems import (
+    ConfigFileError,
+    Severity,
+    has_errors,
+    problem_report,
+)
 from icon_manager.rules.factory.manager import RuleManagerFactory
 from icon_manager.validation.configs import (
     validate_exclude_config,
     validate_icon_config,
     validate_library,
     validate_user_config,
-)
-from icon_manager.validation.problems import (
-    ConfigFileError,
-    Severity,
-    has_errors,
-    problem_report,
 )
 from tests.conftest import add_icon, write_json
 

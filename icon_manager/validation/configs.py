@@ -15,10 +15,10 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+from icon_manager.problems import ConfigProblem, Severity
 from icon_manager.rules.base import RuleAttribute
 from icon_manager.rules.factory.rules import KNOWN_OPERATORS, ConfigKeys, ConfigValues
 from icon_manager.rules.mapping import rule_mapping
-from icon_manager.validation.problems import ConfigProblem, Severity
 
 RULE_NAMES = frozenset(rule.value for rule in rule_mapping())
 ATTRIBUTE_NAMES = frozenset(attr.value for attr in RuleAttribute if attr is not RuleAttribute.UNKNOWN)
