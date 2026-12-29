@@ -205,13 +205,16 @@ class PathModel(ABC):
         self.set_attrib(attr_dict)
 
     def remove(self) -> None:
-        try:
-            if os.path.isfile(self.path):
-                os.remove(self.path)
-            else:
-                shutil.rmtree(self.path, ignore_errors=False)
-        except OSError:
-            log.exception("Can not delete %s in %s", self.name, self.parent_path)
+        """Delete this path.
+
+        The OSError is left to the caller. Every caller wraps a single entry
+        and records the outcome, so swallowing it here only meant a delete
+        that failed was still counted as done.
+        """
+        if os.path.isfile(self.path):
+            os.remove(self.path)
+        else:
+            shutil.rmtree(self.path, ignore_errors=False)
 
     def copy_to(self, destination):
         if not isinstance(destination, PathModel):

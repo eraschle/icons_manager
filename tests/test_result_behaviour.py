@@ -8,7 +8,7 @@ the reporting and the two bugs that fell out of adding it.
 
 import os
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -246,3 +246,118 @@ class TestAgainstARealFilesystem:
             assert [change.outcome for change in action.result().changes] == [Outcome.FAILED]
         finally:
             locked.chmod(0o700)
+
+
+class TestAFailureBelowTheAction:
+    """Every step of applying an icon used to log its own OSError and carry
+    on, so write() returned normally and the folder was counted as done
+    while nothing had been written. These pin the reporting down."""
+
+    def service(self, user_config: UserConfig, library: Path, workspace: Path):
+        from tests.test_apply_icons_behaviour import build_service
+
+        add_icon(library, "docs", name={"rules": [{"equals": ["docs"]}]})
+        make_tree(workspace, ["docs/", "music/"])
+        return build_service(user_config)
+
+    def test_a_failed_write_is_reported_as_failed(self, user_config: UserConfig, library: Path, workspace: Path):
+        service = self.service(user_config, library, workspace)
+
+        with patch(
+            "icon_manager.data.ini_source.TextLineSource.write",
+            side_effect=OSError("the file is used by another process"),
+        ):
+            result = service.find_and_apply_matches()
+
+        assert list(workspace.rglob("desktop.ini")) == []
+        assert result.counts() == {Outcome.FAILED: 1}
+
+    def test_the_failure_names_the_step(self, user_config: UserConfig, library: Path, workspace: Path):
+        service = self.service(user_config, library, workspace)
+
+        with patch("icon_manager.data.ini_source.TextLineSource.write", side_effect=OSError("locked")):
+            result = service.find_and_apply_matches()
+
+        detail = result.changes[0].detail
+        assert "write desktop.ini" in detail
+        assert "locked" in detail
+
+    def test_every_step_still_runs_when_one_fails(self, user_config: UserConfig, library: Path, workspace: Path):
+        """A folder whose attribute cannot be set must still get its
+        desktop.ini - the collecting is what keeps that true."""
+        service = self.service(user_config, library, workspace)
+
+        with patch(
+            "icon_manager.interfaces.path.PathModel.set_read_only",
+            side_effect=OSError("attribute refused"),
+        ):
+            result = service.find_and_apply_matches()
+
+        assert [ini.parent.name for ini in workspace.rglob("desktop.ini")] == ["docs"]
+        assert result.counts() == {Outcome.FAILED: 1}
+        assert "attribute refused" in result.changes[0].detail
+
+    def test_several_failures_are_reported_together(self, user_config: UserConfig, library: Path, workspace: Path):
+        service = self.service(user_config, library, workspace)
+
+        with (
+            patch("icon_manager.data.ini_source.TextLineSource.write", side_effect=OSError("locked")),
+            patch("icon_manager.interfaces.path.PathModel.set_read_only", side_effect=OSError("refused")),
+        ):
+            result = service.find_and_apply_matches()
+
+        detail = result.changes[0].detail
+        assert "2 step(s) failed" in detail
+        assert "locked" in detail
+        assert "refused" in detail
+
+    def test_a_folder_that_failed_is_not_counted_as_written(
+        self, user_config: UserConfig, library: Path, workspace: Path
+    ):
+        """The counts answer 'how many folders have their icon', which was
+        the whole point of counting successes rather than attempts."""
+        make_tree(workspace, ["docs/", "notes/"])
+        add_icon(library, "notes", name={"rules": [{"equals": ["notes"]}]})
+        service = self.service(user_config, library, workspace)
+        calls: list[str] = []
+
+        def fail_for_docs(file, lines):
+            calls.append(file.path)
+            if "docs" in file.path:
+                raise OSError("locked")
+            Path(file.path).write_text("\n".join(lines), encoding="utf-8")
+
+        with patch("icon_manager.data.ini_source.TextLineSource.write", side_effect=fail_for_docs):
+            result = service.find_and_apply_matches()
+
+        assert len(calls) == 2
+        assert result.counts() == {Outcome.DONE: 1, Outcome.FAILED: 1}
+        assert [change.path for change in result.failures()] == [str(workspace / "docs")]
+
+    def test_a_failed_delete_is_reported(self, tmp_path: Path):
+        """PathModel.remove swallowed its OSError too, so a delete that did
+        not happen was still counted. The chmod test above covers the real
+        thing but cannot run as root."""
+        victim = tmp_path / "file.txt"
+        victim.touch()
+        action = DeleteAction("cfg", [FolderModel(str(victim))])
+
+        with patch("icon_manager.interfaces.path.os.remove", side_effect=OSError("in use")):
+            action.execute()
+
+        assert victim.exists()
+        assert [change.outcome for change in action.result().changes] == [Outcome.FAILED]
+        assert "in use" in action.result().changes[0].detail
+
+    def test_a_failed_archive_is_reported(self, user_config: UserConfig, library: Path):
+        """archive_file copies and then removes; if the remove fails the icon
+        exists twice, which the result has to say."""
+        from tests.test_library_behaviour import read_library
+
+        add_icon(library, "unused", name={"rules": []})
+
+        with patch("icon_manager.interfaces.path.os.remove", side_effect=OSError("in use")):
+            result = read_library(user_config).archive_library()
+
+        assert any(change.outcome is Outcome.FAILED for change in result.changes)
+        assert all("in use" in change.detail for change in result.failures())

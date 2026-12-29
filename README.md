@@ -372,16 +372,37 @@ before, which made one user config's rules apply to another's folders.
 ## Development
 
 ```bash
-uv sync --all-groups
-uv run pytest                      # 334 tests
-uv run pytest --cov=icon_manager   # ~89% coverage
+uv sync --all-groups --extra tui   # --extra tui, or the interface tests skip
+uv run pytest                      # 370 tests
+uv run pytest --cov=icon_manager   # ~91% coverage
 uv run ruff check icon_manager tests
 uv run ruff format icon_manager tests
 uv run pyright
 ```
+
+`.github/workflows/ci.yml` runs exactly those five on every push and pull
+request. It installs the `tui` extra on purpose: without it the interface
+tests skip and the job would still report green.
 
 The tests drive the real code against a real directory tree under `tmp_path`;
 `tests/conftest.py` has the helpers for building a library and a folder tree.
 Prefer adding to a `*_behaviour.py` file over asserting on internal calls —
 the previous suite verified collaborators with mocks and stayed green while
 the tool did not apply a single icon.
+
+### Failures are reported, not logged
+
+Every write says whether it worked. `DesktopIniController.write` attempts all
+four steps for a folder and then raises `FolderIconError` naming the ones that
+failed, so the `Action` above it records `Outcome.FAILED` and moves on to the
+next folder. `PathModel.remove` lets its `OSError` through for the same
+reason.
+
+Both used to log and return normally, which meant a `Result` could report
+`done` for a folder where nothing had been written. The resilience that
+swallowing provided is kept — every step still runs, and one bad folder does
+not stop the rest — but the counts now answer "how many folders have their
+icon" rather than "how many were attempted".
+
+`TestAFailureBelowTheAction` in `tests/test_result_behaviour.py` pins this
+down; all seven of its tests fail against the previous behaviour.

@@ -113,6 +113,15 @@ class ConfigCommand(ABC):
         self.order = order
         self.copy_icon = copy_icon
 
+    @property
+    @abstractmethod
+    def model(self) -> PathModel:
+        """What this command acts on, so a failure can name it.
+
+        Each command used to repeat the folder in its own log call; stating
+        the target once lets execute_commands report every step the same way.
+        """
+
     @abstractmethod
     def pre_command(self):
         pass
@@ -129,6 +138,23 @@ def error_message(model: PathModel, message: str) -> str:
     return f'{model.name} >> "{message}"'
 
 
+class FolderIconError(OSError):
+    """Applying an icon to one folder did not fully succeed.
+
+    Every step used to log its OSError and carry on, so the folder was
+    recorded as done while nothing had been written. The steps still all run
+    - a failing attribute must not stop the rest - but the failures are
+    collected and raised together, so the Action that called this records
+    the folder as failed and names what went wrong.
+    """
+
+    def __init__(self, folder: PathModel, failures: Sequence[tuple[str, OSError]]) -> None:
+        self.folder = folder
+        self.failures = tuple(failures)
+        steps = "; ".join(f"{step}: {error}" for step, error in failures)
+        super().__init__(f"{len(failures)} step(s) failed - {steps}")
+
+
 class RuleFolderCommand(ConfigCommand):
     def __init__(self, order: int, copy_icon: bool, rule_folder: MatchedRuleFolder) -> None:
         super().__init__(order, copy_icon)
@@ -141,23 +167,19 @@ class RuleFolderCommand(ConfigCommand):
             return True
         return self.rule_folder.icon_folder.exists()
 
+    @property
+    def model(self) -> PathModel:
+        return self.rule_folder
+
     def pre_command(self):
         if not self.copy_icon or not self.can_change_attribute():
             return
-        try:
-            self.rule_folder.icon_folder.create()
-        except OSError:
-            message = "icon folder create [pre command]"
-            log.exception(error_message(self.rule_folder, message))
+        self.rule_folder.icon_folder.create()
 
     def post_command(self):
         if not self.can_change_attribute():
             return
-        try:
-            self.rule_folder.set_read_only(is_read_only=True)
-        except OSError:
-            message = "set attribute [post command]"
-            log.exception(error_message(self.rule_folder, message))
+        self.rule_folder.set_read_only(is_read_only=True)
 
 
 class IconFolderCommand(ConfigCommand):
@@ -165,23 +187,19 @@ class IconFolderCommand(ConfigCommand):
         super().__init__(order, copy_icon)
         self.icon_folder = icon_folder
 
+    @property
+    def model(self) -> PathModel:
+        return self.icon_folder
+
     def pre_command(self):
         if not self.copy_icon or self.icon_folder.exists():
             return
-        try:
-            self.icon_folder.create()
-        except OSError:
-            message = "create folder [pre command]"
-            log.exception(error_message(self.icon_folder, message))
+        self.icon_folder.create()
 
     def post_command(self):
         if not self.icon_folder.exists():
             return
-        try:
-            self.icon_folder.set_hidden(is_hidden=True)
-        except OSError:
-            message = "set attribute [post command]"
-            log.exception(error_message(self.icon_folder, message))
+        self.icon_folder.set_hidden(is_hidden=True)
 
 
 class IconFileCommand(ConfigCommand):
@@ -196,22 +214,20 @@ class IconFileCommand(ConfigCommand):
         self.icon = icon
         self.library = library
 
+    @property
+    def model(self) -> PathModel:
+        return self.icon
+
     def pre_command(self):
         if not self.copy_icon or self.icon.exists():
             return
-        try:
-            with lock:
-                self.library.copy_to(self.icon)
-        except OSError:
-            log.exception(error_message(self.icon, "copy library icon"))
+        with lock:
+            self.library.copy_to(self.icon)
 
     def post_command(self):
         if not self.icon.exists():
             return
-        try:
-            self.icon.set_hidden(is_hidden=True)
-        except OSError:
-            log.exception(error_message(self.icon, "icon file attribute"))
+        self.icon.set_hidden(is_hidden=True)
 
 
 class DesktopIniCommand(ConfigCommand):
@@ -219,23 +235,19 @@ class DesktopIniCommand(ConfigCommand):
         super().__init__(order, copy_icon)
         self.desktop = desktop
 
+    @property
+    def model(self) -> PathModel:
+        return self.desktop
+
     def pre_command(self):
         if not self.desktop.exists():
             return
-        try:
-            self.desktop.set_writeable_and_visible()
-        except OSError:
-            message = "set attribute [pre command]"
-            log.exception(error_message(self.desktop, message))
+        self.desktop.set_writeable_and_visible()
 
     def post_command(self):
         if not self.desktop.exists():
             return
-        try:
-            self.desktop.set_protected_and_hidden()
-        except OSError:
-            message = "set attribute [post command]"
-            log.exception(error_message(self.desktop, message))
+        self.desktop.set_protected_and_hidden()
 
 
 # endregion
@@ -281,22 +293,44 @@ class DesktopIniCreator:
     def order_commands(self, commands: list[ConfigCommand], reverse: bool) -> None:
         commands.sort(key=lambda cmd: cmd.order, reverse=reverse)
 
-    def execute_commands(self, commands: list[ConfigCommand], func_name: str) -> None:
+    def execute_commands(self, commands: list[ConfigCommand], func_name: str) -> list[tuple[str, OSError]]:
+        """Run the step on every command, and report the ones that failed.
+
+        All of them run even when one fails: a folder whose attribute could
+        not be set should still get its desktop.ini. Collecting rather than
+        raising here is what keeps that true.
+        """
+        failures: list[tuple[str, OSError]] = []
         for command in commands:
             function = getattr(command, func_name)
-            function()
+            try:
+                function()
+            except OSError as ex:
+                step = f"{command!r}.{func_name}"
+                log.exception(error_message(command.model, step))
+                failures.append((step, ex))
+        return failures
 
     def write(self, folder: MatchedRuleFolder, copy_icon: bool) -> None:
+        """Apply the icon to one folder.
+
+        Raises FolderIconError if any step failed, so the calling Action
+        records the folder as failed instead of as done. Every step is still
+        attempted first.
+        """
         commands = get_commands(folder, copy_icon)
         self.order_commands(commands, reverse=False)
-        self.execute_commands(commands, "pre_command")
+        failures = self.execute_commands(commands, "pre_command")
         try:
             with lock:
                 self.source.write(folder.desktop_ini, self.create_content(folder))
-        except OSError:
+        except OSError as ex:
             log.exception(error_message(folder, "Write desktop.ini"))
+            failures.append(("write desktop.ini", ex))
         self.order_commands(commands, reverse=True)
-        self.execute_commands(commands, "post_command")
+        failures.extend(self.execute_commands(commands, "post_command"))
+        if failures:
+            raise FolderIconError(folder, failures)
 
 
 # endregion
