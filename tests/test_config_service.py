@@ -86,7 +86,7 @@ class TestConfigService:
         assert service.icon_folders == mock_icon_folders
         assert service.icon_files == mock_icon_files
         assert service.rules == mock_rules
-        assert service.exclude is None
+        assert service._ConfigService__exclude is None
         assert service._before_or_after == set()
 
     def test_exclude_property_raises_error_when_not_set(self, config_service):
@@ -105,7 +105,7 @@ class TestConfigService:
         mock_crawling.return_value = mock_content
 
         with patch.object(IconLibraryController, "icons_extensions", [".ico", ".png"]):
-            config_service.create_settings()
+            config_service.create_icon_settings()
 
             mock_crawling.assert_called_once_with("/test/icons", [".ico", ".png"])
             config_service.settings.create_settings.assert_called_once_with(mock_content)
@@ -149,17 +149,23 @@ class TestConfigService:
         assert config_service._ConfigService__exclude == mock_exclude
 
     @patch("icon_manager.services.config_service.async_crawling_folders")
-    def test_crawling_search_folders_crawls_user_folders(self, mock_async_crawling, config_service):
+    def test_crawling_search_folders_crawls_user_folders(
+        self, mock_async_crawling, config_service, mock_user_config
+    ):
         mock_folders = [Mock(spec=Folder), Mock(spec=Folder)]
         mock_async_crawling.return_value = mock_folders
 
         result = config_service.crawling_search_folders()
 
-        mock_async_crawling.assert_called_once_with(["/test/search1", "/test/search2"])
+        mock_async_crawling.assert_called_once_with(
+            mock_user_config, ["/test/search1", "/test/search2"]
+        )
         assert result == mock_folders
 
     @patch("icon_manager.services.config_service.async_crawling_folders")
-    def test_find_and_apply_matches_executes_full_workflow(self, mock_async_crawling, config_service):
+    def test_find_and_apply_matches_executes_full_workflow(
+        self, mock_async_crawling, config_service, mock_user_config
+    ):
         # Setup mocks
         mock_folders = [Mock(spec=Folder)]
         mock_settings = ["setting1", "setting2"]
@@ -172,26 +178,32 @@ class TestConfigService:
         config_service._ConfigService__exclude = mock_exclude
         config_service._before_or_after = {"before", "after"}
 
-        config_service.find_and_apply_matches()
+        config_service.find_and_apply()
 
         # Verify workflow execution
         config_service.settings.create_icon_settings.assert_called_once_with({"before", "after"})
-        mock_async_crawling.assert_called_once_with(["/test/search1", "/test/search2"])
+        mock_async_crawling.assert_called_once_with(
+            mock_user_config, ["/test/search1", "/test/search2"]
+        )
         config_service.rules.crawle_and_build_result.assert_called_once_with(mock_folders, mock_exclude)
         config_service.rules.search_and_find_matches.assert_called_once_with(mock_filtered_entries, mock_settings)
         config_service.rules.creating_found_matches.assert_called_once_with(mock_exclude)
 
     @patch("icon_manager.services.config_service.async_crawling_folders")
-    def test_find_existing_content_crawls_and_builds_content(self, mock_async_crawling, config_service):
+    def test_find_existing_content_crawls_and_builds_content(
+        self, mock_async_crawling, config_service, mock_user_config
+    ):
         mock_folders = [Mock(spec=Folder)]
         mock_settings = ["setting1", "setting2"]
 
         mock_async_crawling.return_value = mock_folders
         config_service.settings.settings.return_value = mock_settings
 
-        config_service.find_existing_content()
+        config_service.find_existing()
 
-        mock_async_crawling.assert_called_once_with(["/test/search1", "/test/search2"])
+        mock_async_crawling.assert_called_once_with(
+            mock_user_config, ["/test/search1", "/test/search2"]
+        )
         config_service.settings.settings.assert_called_once_with(clean_empty=True)
         config_service.desktop.crawle_and_build_result.assert_called_once_with(mock_folders, mock_settings)
         config_service.icon_folders.crawle_and_build_result.assert_called_once_with(mock_folders, mock_settings)
@@ -207,8 +219,8 @@ class TestConfigService:
         mock_re_apply_controller.assert_called_once_with(config_service.settings, config_service.icon_folders)
         config_service.rules.re_apply_matches.assert_called_once_with(mock_controller_instance)
 
-    def test_delete_content_deletes_from_all_controllers(self, config_service):
-        config_service.delete_content()
+    def test_delete_setting_deletes_from_all_controllers(self, config_service):
+        config_service.delete_setting()
 
         config_service.desktop.delete_content.assert_called_once()
         config_service.icon_folders.delete_content.assert_called_once()

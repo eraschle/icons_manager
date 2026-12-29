@@ -223,14 +223,15 @@ class TestRulesApplyController:
 
         mock_action = Mock()
         mock_action.any_executed.return_value = True
-        mock_action.get_log_message.return_value = "Created icons"
+        mock_action.files = []
+        mock_action.folders = []
         mock_action_class.return_value = mock_action
 
-        controller.creating_found_matches(mock_exclude)
+        result = controller.creating_found_matches(mock_exclude)
 
         mock_action_class.assert_called_once_with(mock_matched_folders, controller.user_config)
-        mock_action.execute.assert_called_once()
-        mock_action.get_log_message.assert_called_once_with(MatchedRuleFolder)
+        mock_action.async_execute.assert_called_once()
+        assert result == mock_action
 
     @patch("icon_manager.content.controller.rules_apply.CreateIconAction")
     def test_creating_found_matches_skips_logging_when_nothing_executed(self, mock_action_class, controller):
@@ -239,12 +240,14 @@ class TestRulesApplyController:
 
         mock_action = Mock()
         mock_action.any_executed.return_value = False
+        mock_action.files = []
+        mock_action.folders = []
         mock_action_class.return_value = mock_action
 
-        controller.creating_found_matches(mock_exclude)
+        result = controller.creating_found_matches(mock_exclude)
 
-        mock_action.execute.assert_called_once()
-        mock_action.get_log_message.assert_not_called()
+        mock_action.async_execute.assert_called_once()
+        assert result == mock_action
 
     @patch("icon_manager.content.controller.rules_apply.ReCreateIconAction")
     def test_re_apply_matches_executes_recreate_action(self, mock_action_class, controller):
@@ -295,7 +298,8 @@ class TestRulesApplyController:
             with patch("icon_manager.content.controller.rules_apply.CreateIconAction") as mock_action_class:
                 mock_action = Mock()
                 mock_action.any_executed.return_value = True
-                mock_action.get_log_message.return_value = "Success"
+                mock_action.files = []
+                mock_action.folders = []
                 mock_action_class.return_value = mock_action
 
                 # Execute workflow
@@ -306,4 +310,4 @@ class TestRulesApplyController:
                 # Verify workflow
                 assert controller.folders == mock_matched_folders
                 controller.builder.setup.assert_called_once_with(settings=mock_settings)
-                mock_action.execute.assert_called_once()
+                mock_action.async_execute.assert_called_once()

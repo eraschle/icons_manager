@@ -46,15 +46,15 @@ class TestIconsAppService:
         assert isinstance(config_service, ConfigService)
         assert config_service.user_config == user_config
 
-    def test_create_settings_calls_create_settings_on_all_services(self, service):
+    def test_create_settings_calls_create_icon_settings_on_all_services(self, service):
         mock_service1 = Mock(spec=ConfigService)
         mock_service2 = Mock(spec=ConfigService)
         service.services = [mock_service1, mock_service2]
 
         service.create_settings()
 
-        mock_service1.create_settings.assert_called_once()
-        mock_service2.create_settings.assert_called_once()
+        mock_service1.create_icon_settings.assert_called_once()
+        mock_service2.create_icon_settings.assert_called_once()
 
     def test_create_library_configs_calls_create_icon_configs_on_all_services(self, service):
         mock_service1 = Mock(spec=ConfigService)
@@ -108,25 +108,25 @@ class TestIconsAppService:
         mock_service1.set_exclude_manager.assert_called_once()
         mock_service2.set_exclude_manager.assert_called_once()
 
-    def test_find_and_apply_matches_calls_find_and_apply_matches_on_all_services(self, service):
+    def test_find_and_apply_matches_calls_find_and_apply_on_all_services(self, service):
         mock_service1 = Mock(spec=ConfigService)
         mock_service2 = Mock(spec=ConfigService)
         service.services = [mock_service1, mock_service2]
 
-        service.find_and_apply_matches()
+        service.find_and_apply_matches(overwrite=False)
 
-        mock_service1.find_and_apply_matches.assert_called_once()
-        mock_service2.find_and_apply_matches.assert_called_once()
+        mock_service1.find_and_apply.assert_called_once()
+        mock_service2.find_and_apply.assert_called_once()
 
-    def test_find_existing_content_calls_find_existing_content_on_all_services(self, service):
+    def test_find_existing_content_calls_find_existing_on_all_services(self, service):
         mock_service1 = Mock(spec=ConfigService)
         mock_service2 = Mock(spec=ConfigService)
         service.services = [mock_service1, mock_service2]
 
         service.find_existing_content()
 
-        mock_service1.find_existing_content.assert_called_once()
-        mock_service2.find_existing_content.assert_called_once()
+        mock_service1.find_existing.assert_called_once()
+        mock_service2.find_existing.assert_called_once()
 
     def test_re_apply_matched_icons_calls_re_apply_icons_on_all_services(self, service):
         mock_service1 = Mock(spec=ConfigService)
@@ -138,12 +138,12 @@ class TestIconsAppService:
         mock_service1.re_apply_icons.assert_called_once()
         mock_service2.re_apply_icons.assert_called_once()
 
-    def test_delete_icon_settings_calls_delete_content_on_all_services(self, service):
+    def test_delete_icon_settings_calls_delete_setting_on_all_services(self, service):
         mock_service1 = Mock(spec=ConfigService)
         mock_service2 = Mock(spec=ConfigService)
         service.services = [mock_service1, mock_service2]
 
         service.delete_icon_settings()
 
-        mock_service1.delete_content.assert_called_once()
-        mock_service2.delete_content.assert_called_once()
+        mock_service1.delete_setting.assert_called_once()
+        mock_service2.delete_setting.assert_called_once()
