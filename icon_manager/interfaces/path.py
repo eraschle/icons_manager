@@ -77,7 +77,7 @@ class File(Node):
 
     @classmethod
     def from_path(cls, path: str, parent: Optional["Folder"]) -> "File":
-        return File(parent=parent, path=path, excluded=False)
+        return File(parent=parent, path=path)
 
 
 @dataclass()

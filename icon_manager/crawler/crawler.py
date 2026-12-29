@@ -1,4 +1,5 @@
 import concurrent.futures
+import logging
 import os
 from typing import Dict, Iterable, List, Optional, Sequence
 
@@ -7,6 +8,8 @@ from icon_manager.crawler.filters import (files_by_extension,
                                           is_file_with_extensions)
 from icon_manager.interfaces.path import (File, Folder, IconSearchFolder,
                                           SearchFolder,)
+
+log = logging.getLogger(__name__)
 
 
 def crawle_folder(entry: os.DirEntry, parent: Optional[Folder]) -> Folder:
@@ -36,8 +39,8 @@ def async_crawle_folder(config: UserConfig, entry: os.DirEntry, parent: Optional
             root_folder = task[future]
             try:
                 current = future.result()
-            except Exception as exc:
-                print('%r Exception: %s' % (root_folder.path, exc))
+            except Exception:
+                log.exception('Crawling %r failed', root_folder.path)
     return current
 
 
@@ -59,8 +62,8 @@ def _async_crawling(config: UserConfig, root: SearchFolder) -> Folder:
             root_folder = task[future]
             try:
                 current = future.result()
-            except Exception as exc:
-                print('%r Exception: %s' % (root_folder.path, exc))
+            except Exception:
+                log.exception('Crawling %r failed', root_folder.path)
     return current
 
 
@@ -75,8 +78,8 @@ def async_crawling_folders(config: UserConfig, roots: Sequence[IconSearchFolder]
             try:
                 folder = future.result()
                 folders.append(folder)
-            except Exception as exc:
-                print('%r Exception: %s' % (root_folder.path, exc))
+            except Exception:
+                log.exception('Crawling %r failed', root_folder.path)
     return folders
 
 
