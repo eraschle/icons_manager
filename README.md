@@ -59,6 +59,54 @@ things that work but are almost certainly not what was meant.
 Short forms: `-l`, `-c`, `-a` (create), `-r` (re-create), `-u`, `-d`,
 `-v` (archive).
 
+### The terminal interface
+
+```bash
+pip install 'icons-manager[tui]'   # textual, needed only for this
+python -m icon_manager --tui       # or: python -m icon_manager.tui
+```
+
+```
+ Operations            │ Configuration
+ ┌─────────────────┐   │  Severity  File             Where  Problem
+ │  Apply icons    │   │  warning   ohne_regeln.ico         has no .json beside it
+ ├─────────────────┤   │
+ │  Re-apply icons │   │ Preview — Apply icons
+ ├─────────────────┤   │  What  Path                              Detail
+ │  Remove icons   │   │  icon  C:\workspace\myproject            icon projekt
+ ├─────────────────┤   │  copy  …\myproject\__icon__\projekt.ico  from …\Icons\…
+ │  Create configs │   │  icon  C:\workspace\myproject\docs       icon docs
+ └─────────────────┘   │  skip  C:\workspace\docs                 a desktop.ini this
+ ─────────────────────── │                                          tool did not write
+ │ Run previewed   │   │ ████████████░░░░░░░░
+ │ Cancel          │   │ Ready — holdrio.config
+                       │ Apply icons would make 7 change(s) — nothing written yet
+ q Quit  r Reload config  c Cancel run
+```
+
+Pressing an operation **previews** it; `Run previewed` carries that same
+operation out. Nothing is written until the second press, which is the whole
+reason the preview exists.
+
+The interface is an adapter, not a second implementation. It reaches the
+application through six things and nothing else:
+
+| It needs | It uses |
+|---|---|
+| what is wrong with the configuration | `ConfigProblem`, the list `--check` prints |
+| what an operation would do | `Plan` |
+| what it did | `Result` |
+| how far it has got | `ProgressSink` |
+| whether to stop | `Cancellation` |
+| the questions loading a config raises | `UserPrompt` |
+
+`icon_manager/tui/` imports no controller, action or crawler, which
+`tests/test_tui_behaviour.py` pins down along with the contract between the
+two buttons: a preview leaves the tree byte-identical, running writes.
+
+Textual is an **optional** dependency. Without it the command line is
+unaffected and `--tui` says what to install rather than failing on an import.
+
 ## How a folder gets its icon
 
 ```
@@ -242,6 +290,8 @@ The packages form a layered DAG — every arrow points down, and nothing
 imports a package above it:
 
 ```
+  tui/               the terminal interface: only ports and value types
+      │
   services/          ConfigService (one user config), IconsAppService (fan-out)
       │
   content/           what lands on disk: desktop.ini, __icon__, icon files
@@ -259,6 +309,10 @@ imports a package above it:
   helpers/           no project imports at all: strings, logging, env, resources
 
   __main__.py        CLI: parse options, dispatch to the service
+
+  problems.py        ConfigProblem, read by rules/ and validation/
+  plan.py            Plan and Result, read by everything that writes
+  validation/        checks raw JSON against what the factories accept
 ```
 
 Keeping that direction is a constraint worth checking when adding code. It

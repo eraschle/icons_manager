@@ -13,11 +13,12 @@ fourth method, and this file stays the complete list of the interactions
 the tool has.
 """
 
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from icon_manager.helpers.user_inputs import ask_user, ask_user_for_path, ask_user_yes_no_question
 
 
+@runtime_checkable
 class UserPrompt(Protocol):
     """Answers the questions loading a configuration can run into."""
 

@@ -95,6 +95,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Reports what would be written or deleted, and changes nothing",
     )
     parser.add_argument(
+        "--tui",
+        action="store_true",
+        help="Opens the terminal interface (needs the 'tui' extra: pip install icons-manager[tui])",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="Reports every problem in the configuration files and the icon library, then exits",
@@ -130,6 +135,22 @@ def config_folder_of(app_config: ConfigFile) -> Path | None:
     content, _ = read_json(Path(app_config.path))
     folder = (content or {}).get(AppConfigs.USER_CONFIGS.value)
     return Path(folder) if isinstance(folder, str) and folder else None
+
+
+def run_tui() -> int:
+    """Open the terminal interface.
+
+    Imported here rather than at the top so the command line keeps working
+    without the optional dependency, and says what to install if it is
+    missing rather than failing with an import error.
+    """
+    try:
+        from icon_manager.tui.app import run as run_app
+    except ImportError:
+        print("The terminal interface needs textual: pip install 'icons-manager[tui]'")
+        return 1
+    run_app()
+    return 0
 
 
 def run_check() -> int:
@@ -280,6 +301,8 @@ def report_results(results: Sequence[Result]) -> int:
 def main(argv: list[str] | None = None) -> int:
     config_logger(logging.INFO)
     args = get_namespace_from_args(argv)
+    if args.tui:
+        return run_tui()
     if args.check:
         # before get_service(), which would create templates and ask for paths
         return run_check()

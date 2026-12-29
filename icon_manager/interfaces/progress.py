@@ -12,9 +12,10 @@ The defaults do nothing, so the command line behaves exactly as it did and
 no caller has to pass anything.
 """
 
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
+@runtime_checkable
 class ProgressSink(Protocol):
     """Receives how far an operation has got."""
 
@@ -31,6 +32,7 @@ class ProgressSink(Protocol):
         ...
 
 
+@runtime_checkable
 class Cancellation(Protocol):
     """Asked before each item whether the operation should stop."""
 
