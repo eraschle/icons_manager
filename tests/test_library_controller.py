@@ -2,8 +2,9 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from icon_manager.config.user import UserConfig
 from icon_manager.content.models.matched import IconSetting
-from icon_manager.interfaces.path import File, FileModel, JsonFile
+from icon_manager.interfaces.path import File, FileModel, JsonFile, SearchFolder
 from icon_manager.library.controller import (
     IconLibraryController,
     IconSettingBuilder,
@@ -252,19 +253,28 @@ class TestIconLibraryController:
         return Mock(spec=IconSettingBuilder)
 
     @pytest.fixture
-    def controller(self, mock_builder):
-        controller = IconLibraryController(mock_builder)
+    def mock_user_config(self):
+        user_config = Mock(spec=UserConfig)
+        user_config.icons_path = Mock(spec=SearchFolder)
+        user_config.icons_path.path = "/test/library"
+        user_config.icons_path.is_dir.return_value = True
+        return user_config
+
+    @pytest.fixture
+    def controller(self, mock_user_config, mock_builder):
+        controller = IconLibraryController(mock_user_config, mock_builder)
         return controller
 
-    def test_init_creates_controller_with_builder(self, mock_builder):
-        controller = IconLibraryController(mock_builder)
+    def test_init_creates_controller_with_builder(self, mock_user_config, mock_builder):
+        controller = IconLibraryController(mock_user_config, mock_builder)
 
+        assert controller.user_config == mock_user_config
         assert controller.builder == mock_builder
         assert list(controller.library_icons) == []
         assert controller._settings == []
 
-    def test_init_uses_default_builder_when_not_provided(self):
-        controller = IconLibraryController()
+    def test_init_uses_default_builder_when_not_provided(self, mock_user_config):
+        controller = IconLibraryController(mock_user_config)
 
         assert isinstance(controller.builder, IconSettingBuilder)
 
@@ -315,7 +325,9 @@ class TestIconLibraryController:
 
     def test_create_settings_builds_complete_settings(self, controller):
         mock_rules = [Mock(spec=File)]
+        mock_rules[0].path = "/test/library/rule.json"
         mock_icons = [Mock(spec=File)]
+        mock_icons[0].path = "/test/library/icon.ico"
         mock_library_icons = [Mock(spec=LibraryIconFile)]
         icon_setting_template = Mock(spec=IconSetting)
         icon_setting_template.manager = Mock(spec=RuleManager)
@@ -408,7 +420,7 @@ class TestIconLibraryController:
         controller.delete_icon_configs()
 
         expected_configs = [mock_setting1.manager.config, mock_setting2.manager.config]
-        mock_action_class.assert_called_once_with(expected_configs)
+        mock_action_class.assert_called_once_with(None, expected_configs)
         mock_action.execute.assert_called_once()
 
     def test_archive_library_archives_empty_settings(self, controller):
@@ -445,18 +457,17 @@ class TestIconLibraryController:
     def test_get_archive_folder_creates_folder_if_not_exists(self, controller):
         mock_icon = Mock(spec=FileModel)
 
-        with patch.object(ArchiveFolder, "get_folder_path") as mock_get_path:
-            mock_get_path.return_value = "/test/archive"
+        mock_folder = Mock(spec=ArchiveFolder)
+        mock_folder.exists.return_value = False
 
-            with patch.object(ArchiveFolder, "__new__") as mock_archive_new:
-                mock_folder = Mock(spec=ArchiveFolder)
-                mock_folder.exists.return_value = False
-                mock_archive_new.return_value = mock_folder
+        with patch.object(ArchiveFolder, "get_archive_folder") as mock_get_folder:
+            mock_get_folder.return_value = mock_folder
 
-                result = controller.get_archive_folder(mock_icon)
+            result = controller.get_archive_folder(mock_icon)
 
-                mock_folder.create.assert_called_once()
-                assert result == mock_folder
+            mock_get_folder.assert_called_once_with(mock_icon)
+            mock_folder.create.assert_called_once()
+            assert result == mock_folder
 
     def test_setting_by_icon_returns_matching_setting(self, controller):
         mock_icon = Mock(spec=IconFile)

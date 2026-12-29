@@ -139,14 +139,19 @@ class TestDesktopDeleteAction:
         return Mock(spec=DesktopFileChecker)
 
     @pytest.fixture
-    def delete_action(self, mock_checker):
+    def mock_user_config(self):
+        return Mock(spec=UserConfig)
+
+    @pytest.fixture
+    def delete_action(self, mock_user_config, mock_checker):
         mock_entries = [Mock(spec=PathModel), Mock(spec=PathModel)]
-        return DesktopDeleteAction(mock_entries, mock_checker)
+        return DesktopDeleteAction(mock_user_config, mock_entries, mock_checker)
 
-    def test_init_creates_action_with_entries_and_checker(self, mock_checker):
+    def test_init_creates_action_with_entries_and_checker(self, mock_user_config, mock_checker):
         mock_entries = [Mock(spec=PathModel)]
-        action = DesktopDeleteAction(mock_entries, mock_checker)
+        action = DesktopDeleteAction(mock_user_config, mock_entries, mock_checker)
 
+        assert action.config == mock_user_config
         assert action.entries == mock_entries
         assert action.checker == mock_checker
 
@@ -221,11 +226,12 @@ class TestDesktopIniController:
         mock_action.get_log_message.return_value = "Deleted files"
         mock_action_class.return_value = mock_action
 
-        controller.delete_content()
+        result = controller.delete_content()
 
-        mock_action_class.assert_called_once_with(mock_desktop_files, mock_checker)
+        mock_action_class.assert_called_once_with(
+            controller.user_config, mock_desktop_files, mock_checker)
         mock_action.execute.assert_called_once()
-        mock_action.get_log_message.assert_called_once_with(DesktopIniFile)
+        assert result is mock_action
 
 
 class TestConfigCommands:
@@ -424,19 +430,19 @@ class TestDesktopIniCreator:
         mock_cmd3 = Mock()
         mock_cmd3.order = 2
 
-        creator.commands = [mock_cmd1, mock_cmd2, mock_cmd3]
-        creator.order_commands(reverse=False)
+        commands = [mock_cmd1, mock_cmd2, mock_cmd3]
+        creator.order_commands(commands, reverse=False)
 
-        assert creator.commands[0].order == 1
-        assert creator.commands[1].order == 2
-        assert creator.commands[2].order == 3
+        assert commands[0].order == 1
+        assert commands[1].order == 2
+        assert commands[2].order == 3
 
     def test_execute_commands_calls_function_on_all_commands(self, creator):
         mock_cmd1 = Mock()
         mock_cmd2 = Mock()
-        creator.commands = [mock_cmd1, mock_cmd2]
+        commands = [mock_cmd1, mock_cmd2]
 
-        creator.execute_commands("pre_command")
+        creator.execute_commands(commands, "pre_command")
 
         mock_cmd1.pre_command.assert_called_once()
         mock_cmd2.pre_command.assert_called_once()

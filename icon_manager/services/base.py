@@ -20,6 +20,16 @@ class IConfigService(IConfigHandler, Protocol):
     """
     user_config: UserConfig
 
+    def create_icon_settings(self) -> None:
+        """Crawl the icon library and build this configuration's settings.
+
+        Notes
+        -----
+        Replaces the inherited :meth:`IConfigHandler.create_settings`, which
+        takes already crawled content; this variant does the crawling itself.
+        """
+        ...
+
     def update_before_and_after(self, before_and_after: Iterable[str]) -> None:
         """Update before/after configuration values.
 
@@ -52,7 +62,7 @@ class IConfigService(IConfigHandler, Protocol):
         """
         ...
 
-    def find_and_apply_matches(self) -> None:
+    def find_and_apply(self) -> None:
         """Find matching folders and apply icon configurations.
 
         Notes
@@ -68,7 +78,7 @@ class IConfigService(IConfigHandler, Protocol):
         """
         ...
 
-    def find_existing_content(self) -> None:
+    def find_existing(self) -> None:
         """Find and catalog existing icon content.
 
         Notes
@@ -91,7 +101,7 @@ class IConfigService(IConfigHandler, Protocol):
         """
         ...
 
-    def delete_content(self) -> None:
+    def delete_setting(self) -> None:
         """Delete all icon-related content.
 
         Notes

@@ -157,7 +157,7 @@ class TestSourceCheckerBuilder:
             result = builder.create(config)
 
             assert isinstance(result, ConfigRuleController)
-            assert result.checkers == mock_checkers
+            assert result.controllers == mock_checkers
             assert result.operator == Operator.ALL
 
 

@@ -129,7 +129,7 @@ class TestRuleChecker:
     def test_init_creates_checker_with_params(self, mock_attribute_checker):
         checker = ConfigRuleController([mock_attribute_checker], Operator.ANY)
 
-        assert checker.checkers == [mock_attribute_checker]
+        assert checker.controllers == [mock_attribute_checker]
         assert checker.operator == Operator.ANY
 
     def test_name_returns_formatted_checker_names(self, mock_attribute_checker):
@@ -156,7 +156,7 @@ class TestRuleChecker:
         rule_checker = ConfigRuleController([checker1, checker2], Operator.ANY)
         rule_checker.clean_empty()
 
-        assert rule_checker.checkers == [checker2]
+        assert rule_checker.controllers == [checker2]
 
     def test_is_allowed_with_all_operator_returns_true_when_all_checkers_allow(self):
         checker1 = Mock(spec=AttributeRuleHandler)
@@ -172,7 +172,7 @@ class TestRuleChecker:
     def test_setup_rules_calls_setup_on_all_checkers(self, rule_checker):
         checker1 = Mock(spec=AttributeRuleHandler)
         checker2 = Mock(spec=AttributeRuleHandler)
-        rule_checker.checkers = [checker1, checker2]
+        rule_checker.controllers = [checker1, checker2]
 
         before_or_after = ["before", "after"]
         rule_checker.setup_rules(before_or_after)
@@ -241,7 +241,6 @@ class TestExcludeManager:
     def mock_rule_checker(self):
         checker = Mock(spec=IConfigRuleController)
         checker.is_empty.return_value = False
-        checker.is_valid.return_value = True
         checker.is_allowed.return_value = True
         return checker
 
@@ -263,16 +262,6 @@ class TestExcludeManager:
         manager = ExcludeManager([checker1, checker2])
 
         assert manager.is_empty() is True
-
-    def test_is_valid_returns_true_when_all_checkers_valid(self):
-        checker1 = Mock(spec=IConfigRuleController)
-        checker1.is_valid.return_value = True
-        checker2 = Mock(spec=IConfigRuleController)
-        checker2.is_valid.return_value = True
-
-        manager = ExcludeManager([checker1, checker2])
-
-        assert manager.is_valid() is True
 
     def test_clean_empty_removes_empty_checkers(self):
         checker1 = Mock(spec=IConfigRuleController)

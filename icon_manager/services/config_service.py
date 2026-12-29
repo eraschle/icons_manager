@@ -39,7 +39,7 @@ class ConfigService(IConfigService):
     @property
     def exclude(self) -> ExcludeManager:
         if self.__exclude is None:
-            message = f"{type(ExcludeManager)} has not been set or is None"
+            message = f"{ExcludeManager.__name__} has not been set or is None"
             raise ValueError(message)
         return self.__exclude
 
@@ -47,7 +47,7 @@ class ConfigService(IConfigService):
     def create_icon_settings(self):
         extensions = IconLibraryController.icons_extensions
         content = crawling_icons(self.user_config.icons_path, extensions)
-        self.settings.create_icon_settings(content)
+        self.settings.create_settings(content)
 
     def create_icon_configs(self):
         self.settings.create_icon_configs()
@@ -72,7 +72,7 @@ class ConfigService(IConfigService):
 
     @execution(message='Found & applied icons', start_message='Start find & apply icons')
     def find_and_apply(self):
-        settings = self.settings.updated_settings(self._before_or_after)
+        settings = self.settings.create_icon_settings(self._before_or_after)
         entries = self.crawling_search_folders()
         entries = self.rules.crawle_and_build_result(entries, self.exclude)
         self.rules.search_and_find_matches(entries, settings)

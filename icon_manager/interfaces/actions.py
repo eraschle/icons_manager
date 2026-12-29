@@ -46,6 +46,8 @@ class Action(ABC, Generic[TEntry]):
             self.action_execute(entry)
 
     def async_execute(self) -> None:
+        if len(self.entries) == 0:
+            return
         prefix = 'execute action'
         if self.config is not None:
             prefix = f'execute action {self.config.name}'

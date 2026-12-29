@@ -53,8 +53,8 @@ class TestIconsAppService:
 
         service.create_settings()
 
-        mock_service1.create_settings.assert_called_once()
-        mock_service2.create_settings.assert_called_once()
+        mock_service1.create_icon_settings.assert_called_once()
+        mock_service2.create_icon_settings.assert_called_once()
 
     def test_create_library_configs_calls_create_icon_configs_on_all_services(self, service):
         mock_service1 = Mock(spec=ConfigService)
@@ -113,10 +113,10 @@ class TestIconsAppService:
         mock_service2 = Mock(spec=ConfigService)
         service.services = [mock_service1, mock_service2]
 
-        service.find_and_apply_matches()
+        service.find_and_apply_matches(overwrite=False)
 
-        mock_service1.find_and_apply_matches.assert_called_once()
-        mock_service2.find_and_apply_matches.assert_called_once()
+        mock_service1.find_and_apply.assert_called_once()
+        mock_service2.find_and_apply.assert_called_once()
 
     def test_find_existing_content_calls_find_existing_content_on_all_services(self, service):
         mock_service1 = Mock(spec=ConfigService)
@@ -125,8 +125,8 @@ class TestIconsAppService:
 
         service.find_existing_content()
 
-        mock_service1.find_existing_content.assert_called_once()
-        mock_service2.find_existing_content.assert_called_once()
+        mock_service1.find_existing.assert_called_once()
+        mock_service2.find_existing.assert_called_once()
 
     def test_re_apply_matched_icons_calls_re_apply_icons_on_all_services(self, service):
         mock_service1 = Mock(spec=ConfigService)
@@ -145,5 +145,5 @@ class TestIconsAppService:
 
         service.delete_icon_settings()
 
-        mock_service1.delete_content.assert_called_once()
-        mock_service2.delete_content.assert_called_once()
+        mock_service1.delete_setting.assert_called_once()
+        mock_service2.delete_setting.assert_called_once()

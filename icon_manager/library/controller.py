@@ -297,8 +297,7 @@ class IconLibraryController(IConfigHandler, ISettingsHandler):
         Returns:
             ArchiveFolder instance.
         """
-        folder_path = ArchiveFolder.get_folder_path(icon)
-        folder = ArchiveFolder(folder_path)
+        folder = ArchiveFolder.get_archive_folder(icon)
         if not folder.exists():
             folder.create()
         return folder

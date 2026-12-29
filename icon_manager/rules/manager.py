@@ -52,37 +52,39 @@ class AttributeRuleHandler(IAttributeRuleController[Folder]):
 
 class ConfigRuleController(IConfigRuleController[Folder]):
 
-    def __init__(self, checkers: Sequence[AttributeRuleHandler],
+    def __init__(self, controllers: Sequence[AttributeRuleHandler],
                  operator: Operator) -> None:
-        self.controllers = checkers
+        self.controllers = controllers
         self.operator = operator
 
     @property
     def name(self) -> str:
-        attributes = ', '.join([checker.attribute.name
-                               for checker in self.controllers])
+        attributes = ', '.join([controller.attribute.name
+                               for controller in self.controllers])
         return f'Rule Checker [{attributes}]'
 
     def is_empty(self) -> bool:
-        return all(checker.is_empty() for checker in self.controllers)
+        return all(controller.is_empty() for controller in self.controllers)
 
     def clean_empty(self) -> None:
         controllers = []
-        for checker in self.controllers:
-            checker.clean_empty()
-            if checker.is_empty():
+        for controller in self.controllers:
+            controller.clean_empty()
+            if controller.is_empty():
                 continue
-            controllers.append(checker)
+            controllers.append(controller)
         self.controllers = controllers
 
     def is_allowed(self, entry: Folder) -> bool:
         if self.operator == Operator.ALL:
-            return all(checker.is_allowed(entry) for checker in self.controllers)
-        return any(rule.is_allowed(entry) for rule in self.controllers)
+            return all(controller.is_allowed(entry)
+                       for controller in self.controllers)
+        return any(controller.is_allowed(entry)
+                   for controller in self.controllers)
 
     def setup_rules(self, before_or_after: Iterable[str]) -> None:
-        for checker in self.controllers:
-            checker.setup_rules(before_or_after)
+        for controller in self.controllers:
+            controller.setup_rules(before_or_after)
 
     def __str__(self) -> str:
         return self.name
