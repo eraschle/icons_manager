@@ -1,4 +1,5 @@
 import logging
+from abc import abstractmethod
 from collections.abc import Iterable, Sequence
 from typing import Protocol
 
@@ -13,8 +14,15 @@ class IConfigHandler(Protocol):
 
     This protocol defines the interface for components that handle
     configuration creation, updates, and lifecycle management.
+
+    Notes
+    -----
+    Every method is abstract, so a subclass that fails to implement one
+    cannot be instantiated. A bare ``...`` body would instead be inherited
+    as a silent no-op returning ``None``.
     """
 
+    @abstractmethod
     def create_settings(self, content: dict[str, list[File]]) -> None:
         """Create settings from content dictionary.
 
@@ -30,6 +38,7 @@ class IConfigHandler(Protocol):
         """
         ...
 
+    @abstractmethod
     def create_icon_configs(self) -> None:
         """Create configuration files for icons that don't have them.
 
@@ -40,6 +49,7 @@ class IConfigHandler(Protocol):
         """
         ...
 
+    @abstractmethod
     def update_icon_configs(self) -> None:
         """Update all icon configuration files with template data.
 
@@ -50,6 +60,7 @@ class IConfigHandler(Protocol):
         """
         ...
 
+    @abstractmethod
     def delete_icon_configs(self) -> None:
         """Delete all icon configuration files.
 
@@ -60,6 +71,7 @@ class IConfigHandler(Protocol):
         """
         ...
 
+    @abstractmethod
     def archive_library(self) -> None:
         """Archive empty settings in the library.
 
@@ -76,8 +88,13 @@ class ISettingsHandler(Protocol):
 
     This protocol defines the interface for components that handle
     settings retrieval, configuration, and icon-specific operations.
+
+    Notes
+    -----
+    Every method is abstract; see :class:`IConfigHandler` for why.
     """
 
+    @abstractmethod
     def settings(self, clean_empty: bool = True) -> Sequence[IconSetting]:
         """Get icon settings with optional filtering.
 
@@ -93,6 +110,7 @@ class ISettingsHandler(Protocol):
         """
         ...
 
+    @abstractmethod
     def create_icon_settings(self, before_or_after: Iterable[str]) -> Sequence[IconSetting]:
         """Create icon settings with before/after configuration.
 
@@ -110,6 +128,7 @@ class ISettingsHandler(Protocol):
         """
         ...
 
+    @abstractmethod
     def setting_by_icon(self, icon: IconFile) -> IconSetting | None:
         """Find setting by icon file.
 
@@ -122,21 +141,5 @@ class ISettingsHandler(Protocol):
         -------
         IconSetting | None
             IconSetting instance if found, None if no matching setting exists.
-        """
-        ...
-
-    def create_settings(self, content: dict[str, list[File]]) -> None:
-        """Create settings from content dictionary.
-
-        Parameters
-        ----------
-        content : dict[str, list[File]]
-            Dictionary mapping file extensions to file lists.
-
-        Notes
-        -----
-        This method should process the content and create appropriate
-        internal settings structures. This method signature appears
-        to be duplicated from IConfigHandler and may need review.
         """
         ...

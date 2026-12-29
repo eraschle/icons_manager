@@ -129,6 +129,10 @@ class ExcludeManager(IConfigManager[Folder]):
     def __init__(self, checkers: Sequence[IConfigRuleController[Folder]]) -> None:
         self.checkers = checkers
 
+    @property
+    def name(self) -> str:
+        return f"Exclude Manager [{len(self.checkers)}]"
+
     def is_empty(self) -> bool:
         return all(checker.is_empty() for checker in self.checkers)
 
@@ -156,7 +160,7 @@ class ExcludeManager(IConfigManager[Folder]):
             checker.setup_rules(before_or_after)
 
     def __str__(self) -> str:
-        return f"Exclude Manager [{len(self.checkers)}]"
+        return self.name
 
     def __repr__(self) -> str:
         return self.__str__()
