@@ -216,7 +216,7 @@ class IconLibraryController(IConfigHandler, ISettingsHandler):
             setting.set_before_or_after(before_or_after)
         return settings
 
-    def remove_archived_files(self, files: Iterable[File]) -> List[File]:
+    def remove_archived_files(self, files: Iterable[File]) -> list[File]:
         library_path = self.user_config.icons_path
         archive = ArchiveFolder.get_archive_folder(library_path)
         return list(filter(lambda file: not archive.is_archive(file.path), files))
