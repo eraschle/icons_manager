@@ -1,10 +1,10 @@
 import logging
 import os
 import shutil
+import subprocess
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Tuple
 from uuid import uuid4
 
 log = logging.getLogger(__name__)
@@ -27,13 +27,12 @@ def get_name_and_extension(path: str) -> tuple[str, str | None]:
 
 @dataclass
 class Node:
-    parent: "Node | None"
+    parent: "Folder | None"
     path: str
     name: str = field(init=False)
     excluded: bool = field(default=False, init=False)
 
     def __post_init__(self):
-        self.excluded = False
         _, name = get_parent_and_name(self.path)
         self.name = name
 
@@ -65,7 +64,6 @@ class Node:
 
 @dataclass()
 class File(Node):
-    parent: "Folder | None"
     name_wo_ext: str = field(init=False)
     ext: str | None = field(init=False)
 
@@ -76,18 +74,17 @@ class File(Node):
         self.ext = ext
 
     @classmethod
-    def from_path(cls, path: str, parent: Optional["Folder"]) -> "File":
-        return File(parent=parent, path=path, excluded=False)
+    def from_path(cls, path: str, parent: "Folder | None") -> "File":
+        return File(parent=parent, path=path)
 
 
 @dataclass()
 class Folder(Node):
-    parent: "Folder | None"
     folders: list["Folder"] = field(default_factory=list)
     files: list[File] = field(default_factory=list)
 
     @classmethod
-    def from_path(cls, path: str, parent: Optional["Folder"]) -> "Folder":
+    def from_path(cls, path: str, parent: "Folder | None") -> "Folder":
         return Folder(parent=parent, path=path)
 
     def mark_children(self) -> None:
@@ -106,6 +103,22 @@ class Folder(Node):
         self.files.clear()
 
 
+def is_file(path: str, name: str, extension: str | None = None) -> bool:
+    """Whether ``name`` in ``path`` is a file, optionally of ``extension``."""
+    if not os.path.isfile(os.path.join(path, name)):
+        return False
+    if extension is None:
+        return True
+    if not extension.startswith("."):
+        extension = f".{extension}"
+    return name.endswith(extension)
+
+
+def get_files(path: str, extension: str | None = None) -> list[str]:
+    """The file names directly in ``path``, optionally filtered by extension."""
+    return [name for name in os.listdir(path) if is_file(path, name, extension)]
+
+
 def get_attr_bit_dict(attributes: Iterable[str], is_enable: bool) -> dict[str, str]:
     attr_dict = {}
     for attribute in attributes:
@@ -115,9 +128,20 @@ def get_attr_bit_dict(attributes: Iterable[str], is_enable: bool) -> dict[str, s
 
 
 class PathModel(ABC):
+    """A single path plus the operations that touch the disk for it.
+
+    The counterpart to the Node/File/Folder dataclasses: those hold a crawl
+    result, this acts on one path.
+    """
+
     @classmethod
+    @abstractmethod
     def is_model(cls, path: str) -> bool:
-        return False
+        """Whether ``path`` is one of these.
+
+        Was a concrete ``return False`` on this base, so a subclass that
+        forgot to override it silently matched nothing.
+        """
 
     def __init__(self, path: str) -> None:
         super().__init__()
@@ -126,12 +150,6 @@ class PathModel(ABC):
     @property
     def name(self) -> str:
         return os.path.basename(self.path)
-
-    @property
-    def escape_path(self) -> str:
-        if " " not in self.path:
-            return self.path
-        return f'"{self.path}"'
 
     @property
     def parent_path(self) -> str:
@@ -155,16 +173,28 @@ class PathModel(ABC):
     @abstractmethod
     def is_dir(self) -> bool: ...
 
-    def __command(self, attributes: dict[str, str]) -> str:
-        commands = ["attrib"]
-        for attr, value in attributes.items():
-            commands.append(f"{value}{attr}")
-        commands.append(self.escape_path)
-        return " ".join(commands)
-
     def set_attrib(self, attributes: dict[str, str]) -> None:
-        command = self.__command(attributes)
-        os.system(command)
+        """Set Windows file attributes, e.g. ``{"h": "+"}`` to hide the entry.
+
+        Windows only; elsewhere attrib does not exist and the call is a
+        logged no-op, which is what lets the rest of the tool be tested off
+        Windows.
+
+        Passed to subprocess as an argument list rather than to os.system as
+        a string: the path went through the shell before, so a folder whose
+        name contained shell metacharacters was interpreted rather than
+        quoted, and a failure was silently discarded along with the exit
+        code.
+        """
+        command = ["attrib", *(f"{value}{attr}" for attr, value in attributes.items()), self.path]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, check=False)
+        except (FileNotFoundError, OSError) as ex:
+            log.debug("attrib is unavailable, cannot set %s on %s: %s", attributes, self.path, ex)
+            return
+        if result.returncode != 0:
+            message = result.stderr.strip() or result.stdout.strip()
+            log.warning("attrib %s failed for %s: %s", attributes, self.path, message)
 
     def set_read_only(self, is_read_only: bool) -> None:
         attr_dict = get_attr_bit_dict(["r"], is_read_only)
@@ -175,14 +205,16 @@ class PathModel(ABC):
         self.set_attrib(attr_dict)
 
     def remove(self) -> None:
-        try:
-            if os.path.isfile(self.path):
-                os.remove(self.path)
-            else:
-                shutil.rmtree(self.path, ignore_errors=False)
-        except Exception as ex:
-            message = f"Can not delete {self.name} in {self.parent_path}"
-            log.exception(message, ex)
+        """Delete this path.
+
+        The OSError is left to the caller. Every caller wraps a single entry
+        and records the outcome, so swallowing it here only meant a delete
+        that failed was still counted as done.
+        """
+        if os.path.isfile(self.path):
+            os.remove(self.path)
+        else:
+            shutil.rmtree(self.path, ignore_errors=False)
 
     def copy_to(self, destination):
         if not isinstance(destination, PathModel):
@@ -217,8 +249,9 @@ class FileModel(PathModel):
         return cls._extension()
 
     @classmethod
+    @abstractmethod
     def _extension(cls) -> str:
-        raise NotImplementedError
+        """The extension without its dot, e.g. ``"json"``."""
 
     def __init__(self, path: str) -> None:
         super().__init__(path)

@@ -5,11 +5,10 @@ from typing import Any
 from uuid import uuid4
 
 from icon_manager.config.base import Config
-from icon_manager.crawler import filters
+from icon_manager.crawler.options import DEFAULT_PROJECT_DEPTH
 from icon_manager.data.json_source import JsonSource
 from icon_manager.helpers.environment import get_converted_env_path
-from icon_manager.helpers.resource import user_config_template_file
-from icon_manager.interfaces.factory import FileFactory
+from icon_manager.helpers.resource import user_config_template_path
 from icon_manager.interfaces.path import (
     ConfigFile,
     IconSearchFolder,
@@ -34,6 +33,7 @@ class UserConfig(Config):
         exclude_folders: Iterable[str],
         before_or_after: Iterable[str],
         copy_icon: bool,
+        project_depth: int = DEFAULT_PROJECT_DEPTH,
     ) -> None:
         super().__init__()
         self.uuid = uuid4()
@@ -44,10 +44,31 @@ class UserConfig(Config):
         self.exclude_folders = exclude_folders
         self.before_or_after: set[str] = set(before_or_after)
         self.copy_icon = copy_icon
+        self.project_depth = project_depth
 
-    def validate(self):
-        filters.EXCLUDED_FOLDERS = self.exclude_folders
-        filters.PROJECT_FOLDERS = self.code_folders
+    @property
+    def skip_folder_names(self) -> frozenset[str]:
+        """Folder names that get no icon and are never searched.
+
+        Both lists: ``exclude_folders`` because that is what it is for, and
+        ``code_folders`` because a marker folder like ``.git`` or ``.venv``
+        is not a folder you give an icon to either - it only marks its
+        parent as a project.
+        """
+        return frozenset(self.exclude_folders) | frozenset(self.code_folders)
+
+    def validate(self) -> None:
+        """Raise if this configuration cannot be used to apply icons.
+
+        Used to assign the crawler's module globals instead, which silently
+        made the last validated configuration's exclude lists apply to all
+        of them; those lists now travel in
+        :class:`~icon_manager.crawler.options.FilterOptions`.
+        """
+        if not self.icons_path.exists():
+            raise ValueError(f'Icon library "{self.icons_path.path}" does not exist [{self.name}]')
+        if not self.has_search_folders():
+            raise ValueError(f"No existing search folder configured [{self.name}]")
 
     def has_search_folders(self) -> bool:
         return len(self.search_folders) > 0
@@ -69,6 +90,7 @@ class UserConfigs(StrEnum):
     ICONS_PATH = "icons_path"
     COPY_ICONS = "copy_icon"
     BEFORE_OR_AFTER = "before_or_after"
+    PROJECT_DEPTH = "project_depth"
 
 
 def get_icons_path(file: ConfigFile, content: dict[str, Any]) -> SearchFolder:
@@ -106,12 +128,12 @@ def get_search_folders(file: ConfigFile, content: dict[str, Any]) -> Sequence[Ic
     return search_folders
 
 
-class UserConfigFactory(FileFactory[ConfigFile, UserConfig]):
+class UserConfigFactory:
     def __init__(self, source: JsonSource) -> None:
         self.source = source
 
-    def create(self, file: ConfigFile, **kwargs) -> UserConfig:
-        content = self.source.read(file, **kwargs)
+    def create(self, file: ConfigFile) -> UserConfig:
+        content = self.source.read(file)
         content = content.get(UserConfigs.CONFIG_SECTION, {})
         icons_path = get_icons_path(file, content)
         search_folders = get_search_folders(file, content)
@@ -119,6 +141,7 @@ class UserConfigFactory(FileFactory[ConfigFile, UserConfig]):
         before_or_after = content.get(UserConfigs.BEFORE_OR_AFTER, [])
         code_folders = content.get(UserConfigs.CODE_FOLDERS, [])
         exclude_folders = content.get(UserConfigs.EXCLUDE_FOLDERS, [])
+        project_depth = content.get(UserConfigs.PROJECT_DEPTH, DEFAULT_PROJECT_DEPTH)
         config_name = file.name
         return UserConfig(
             config_name,
@@ -128,10 +151,11 @@ class UserConfigFactory(FileFactory[ConfigFile, UserConfig]):
             exclude_folders,
             before_or_after,
             copy_icon,
+            project_depth,
         )
 
     def copy_user_config_template(self, user_config: ConfigFile) -> None:
-        template_config = user_config_template_file()
+        template_config = ConfigFile(user_config_template_path())
         template_config.copy_to(user_config)
 
     def prepare_template(self, user_config: ConfigFile) -> None:
