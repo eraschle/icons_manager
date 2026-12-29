@@ -27,9 +27,11 @@ class RuleProtocol(Protocol, Generic[TEntry]):
     operator: Operator
 
     @property
+    @abstractmethod
     def name(self) -> str:
         ...
 
+    @abstractmethod
     def is_allowed(self, entry: TEntry) -> bool:
         ...
 
@@ -39,10 +41,13 @@ class IFilterRule(RuleProtocol[Folder]):
     attribute: RuleAttribute
 
     @property
+    @abstractmethod
     def name(self) -> str: ...
 
+    @abstractmethod
     def is_allowed(self, entry: Folder) -> bool: ...
 
+    @abstractmethod
     def is_empty(self) -> bool: ...
 
 
@@ -94,15 +99,20 @@ class ISingleRule(IFilterRule):
     attribute: RuleAttribute
 
     @property
+    @abstractmethod
     def name(self) -> str: ...
 
+    @abstractmethod
     def is_allowed(self, entry: Folder) -> bool:
         ...
 
+    @abstractmethod
     def is_empty(self) -> bool: ...
 
+    @abstractmethod
     def set_before_or_after(self, values: Iterable[str]) -> None: ...
 
+    @abstractmethod
     def setup_filter_rule(self) -> None: ...
 
 

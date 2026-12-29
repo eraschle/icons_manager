@@ -1,35 +1,70 @@
+from abc import abstractmethod
 from collections.abc import Iterable
 from typing import Protocol
 
 from icon_manager.config.user import UserConfig
-from icon_manager.interfaces.controller import IConfigHandler
 from icon_manager.rules.manager import ExcludeManager
 
 
-
-class IConfigService(IConfigHandler, Protocol):
+class IConfigService(Protocol):
     """Protocol for configuration service operations.
 
-    This protocol extends IConfigHandler with additional service-level operations
-    for managing the complete icon configuration workflow. It defines methods for
-    applying rules, managing exclude filters, and coordinating various icon
-    management operations.
+    This protocol defines the service-level operations for managing the
+    complete icon configuration workflow of a single user configuration.
+    It covers creating settings, managing exclude filters, and coordinating
+    the various icon management operations.
 
     The service acts as the main orchestrator for icon management tasks,
     coordinating between different controllers and managers.
+
+    Notes
+    -----
+    This protocol deliberately does not extend ``IConfigHandler``. A service
+    *coordinates* a handler rather than being one: its settings entry point
+    (``create_icon_settings``) crawls the icon library itself and takes no
+    arguments, whereas ``IConfigHandler.create_settings`` receives an already
+    crawled content mapping. ``IconLibraryController`` is the real
+    ``IConfigHandler``, and the service delegates to it.
+
+    Every method is abstract, so a subclass that fails to implement one
+    cannot be instantiated. Declaring them with a bare ``...`` body instead
+    would make the missing method a silent no-op returning ``None``.
     """
+
     user_config: UserConfig
 
+    @abstractmethod
     def create_icon_settings(self) -> None:
-        """Crawl the icon library and build this configuration's settings.
+        """Crawl the icon library and build the icon settings.
 
         Notes
         -----
-        Replaces the inherited :meth:`IConfigHandler.create_settings`, which
-        takes already crawled content; this variant does the crawling itself.
+        Unlike :meth:`IConfigHandler.create_settings` this method performs
+        the crawling itself and therefore takes no content argument.
         """
         ...
 
+    @abstractmethod
+    def create_icon_configs(self) -> None:
+        """Create configuration files for icons that don't have them."""
+        ...
+
+    @abstractmethod
+    def update_icon_configs(self) -> None:
+        """Update all icon configuration files with template data."""
+        ...
+
+    @abstractmethod
+    def delete_icon_configs(self) -> None:
+        """Delete all icon configuration files."""
+        ...
+
+    @abstractmethod
+    def archive_library(self) -> None:
+        """Archive empty settings in the library."""
+        ...
+
+    @abstractmethod
     def update_before_and_after(self, before_and_after: Iterable[str]) -> None:
         """Update before/after configuration values.
 
@@ -46,6 +81,7 @@ class IConfigService(IConfigHandler, Protocol):
         """
         ...
 
+    @abstractmethod
     def set_exclude_manager(self, exclude: ExcludeManager) -> None:
         """Set the exclude manager for filtering operations.
 
@@ -62,6 +98,7 @@ class IConfigService(IConfigHandler, Protocol):
         """
         ...
 
+    @abstractmethod
     def find_and_apply(self) -> None:
         """Find matching folders and apply icon configurations.
 
@@ -78,6 +115,7 @@ class IConfigService(IConfigHandler, Protocol):
         """
         ...
 
+    @abstractmethod
     def find_existing(self) -> None:
         """Find and catalog existing icon content.
 
@@ -90,6 +128,7 @@ class IConfigService(IConfigHandler, Protocol):
         """
         ...
 
+    @abstractmethod
     def re_apply_icons(self) -> None:
         """Re-apply icons to previously configured folders.
 
@@ -101,6 +140,7 @@ class IConfigService(IConfigHandler, Protocol):
         """
         ...
 
+    @abstractmethod
     def delete_setting(self) -> None:
         """Delete all icon-related content.
 
@@ -125,6 +165,7 @@ class IServiceProtocol(Protocol):
     and coordinate operations across them.
     """
 
+    @abstractmethod
     def create_settings(self) -> None:
         """Create settings for all managed configurations.
 
@@ -136,6 +177,7 @@ class IServiceProtocol(Protocol):
         """
         ...
 
+    @abstractmethod
     def create_library_configs(self) -> None:
         """Create library configuration files.
 
@@ -147,6 +189,7 @@ class IServiceProtocol(Protocol):
         """
         ...
 
+    @abstractmethod
     def update_library_configs(self) -> None:
         """Update existing library configuration files.
 
@@ -158,6 +201,7 @@ class IServiceProtocol(Protocol):
         """
         ...
 
+    @abstractmethod
     def delete_library_configs(self) -> None:
         """Delete all library configuration files.
 
@@ -168,6 +212,7 @@ class IServiceProtocol(Protocol):
         """
         ...
 
+    @abstractmethod
     def archive_icons_and_configs(self) -> None:
         """Archive unused icons and configuration files.
 
@@ -179,6 +224,7 @@ class IServiceProtocol(Protocol):
         """
         ...
 
+    @abstractmethod
     def find_and_apply_matches(self, overwrite: bool) -> None:
         """Find and apply icon matches across all configurations.
 
@@ -197,6 +243,7 @@ class IServiceProtocol(Protocol):
         """
         ...
 
+    @abstractmethod
     def find_existing_content(self) -> None:
         """Find existing icon content across all configurations.
 
@@ -209,6 +256,7 @@ class IServiceProtocol(Protocol):
         """
         ...
 
+    @abstractmethod
     def re_apply_matched_icons(self) -> None:
         """Re-apply icons to previously matched folders.
 
@@ -221,6 +269,7 @@ class IServiceProtocol(Protocol):
         """
         ...
 
+    @abstractmethod
     def delete_icon_settings(self) -> None:
         """Delete all icon settings and related content.
 
