@@ -114,23 +114,23 @@ class Action[TEntry: PathModel](ABC):
         """
         if self.cancellation.is_cancelled():
             return
-        if not self.can_execute(entry):
-            self._record(entry, Outcome.SKIPPED, self.skip_reason(entry))
-            return
         try:
-            self.execute_action(entry)
+            outcome, detail = self._attempt(entry)
         except Exception as ex:
             log.exception("%s: %s", entry.path, ex)
-            self._record(entry, Outcome.FAILED, str(ex))
-            self.progress.advance(detail=entry.path)
-            return
-        with self._lock:
-            if entry.is_file():
-                self.files.append(entry)
-            if entry.is_dir():
-                self.folders.append(entry)
-        self._record(entry, Outcome.DONE)
+            outcome, detail = Outcome.FAILED, str(ex)
+        self._record(entry, outcome, detail)
         self.progress.advance(detail=entry.path)
+
+    def _attempt(self, entry: TEntry) -> tuple[Outcome, str]:
+        if not self.can_execute(entry):
+            return Outcome.SKIPPED, self.skip_reason(entry)
+        # asked before the action runs: a deleted entry is neither afterwards
+        touched = self.folders if entry.is_dir() else self.files
+        self.execute_action(entry)
+        with self._lock:
+            touched.append(entry)
+        return Outcome.DONE, ""
 
     def _record(self, entry: TEntry, outcome: Outcome, detail: str = "") -> None:
         with self._lock:

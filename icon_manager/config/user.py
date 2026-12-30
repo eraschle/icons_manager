@@ -114,7 +114,7 @@ def get_search_folders(file: ConfigFile, content: dict[str, Any]) -> Sequence[Ic
     if search_folder_configs is None:
         raise ValueError(f"Search folders DOES NOT exists in {file.path}")
     if not isinstance(search_folder_configs, list) or len(search_folder_configs) == 0:
-        raise ValueError(f"Search folders specified in {file.path}")
+        raise ValueError(f"No search folders are specified in {file.path}")
     search_folders = []
     for folder_config in search_folder_configs:
         if not isinstance(folder_config, dict):

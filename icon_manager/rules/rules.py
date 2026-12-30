@@ -201,7 +201,7 @@ class ContainsFileRule(FolderRule):
         if self.attribute == RuleAttribute.PARENT_PATH and entry.parent is not None:
             folder = entry.parent
         extensions = self.get_extensions(folder, level=0)
-        return any(ext.endswith(rule_value) for ext in extensions)
+        return any(self.generator.convert(ext) == rule_value for ext in extensions)
 
 
 class NotContainsFileRule(ContainsFileRule):
@@ -252,7 +252,7 @@ class ContainsFolderRule(ContainsFileRule):
         if self.attribute == RuleAttribute.PARENT_PATH and entry.parent is not None:
             folder = entry.parent
         folder_names = self.get_folders(folder, level=0)
-        return any(name == rule_value for name in folder_names)
+        return any(self.generator.convert(name) == rule_value for name in folder_names)
 
 
 class NotContainsFolderRule(ContainsFolderRule):

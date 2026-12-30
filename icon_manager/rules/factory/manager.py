@@ -97,8 +97,8 @@ class AManagerFactory[TModel, TContent: Iterable](ABC):
         user got messages like ``No rule builder for config {'equal': ['x']}``
         with no way to tell which of their config files meant it.
         """
-        content = self.source.read(file)
         try:
+            content = self.source.read(file)
             return self.create_with_content(self.get_config_section(content), file)
         except ConfigFileError:
             raise

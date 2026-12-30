@@ -137,6 +137,6 @@ class TestOneFailingConfigurationDoesNotStopTheOthers:
 
         service.create_settings()
 
-        assert "Exception" in caplog.text, "the failure must be reported"
+        assert "broken: " in caplog.text, "the failure must name its configuration"
         good_service = next(s for s in service.services if s.user_config is good)
         assert [setting.name for setting in good_service.settings.settings()] == ["docs"]

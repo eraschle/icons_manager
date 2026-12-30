@@ -15,6 +15,8 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+from icon_manager.helpers.environment import get_converted_env_path
+from icon_manager.library.models import ArchiveFolder
 from icon_manager.problems import ConfigProblem, Severity
 from icon_manager.rules.base import RuleAttribute
 from icon_manager.rules.factory.rules import KNOWN_OPERATORS, ConfigKeys, ConfigValues
@@ -62,9 +64,11 @@ def _warning(file: Path, location: str, message: str) -> ConfigProblem:
 def read_json(file: Path) -> tuple[dict[str, Any] | None, list[ConfigProblem]]:
     """Parse ``file``, reporting rather than raising if it cannot be read."""
     try:
-        content = json.loads(file.read_text(encoding="utf-8"))
+        content = json.loads(file.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as ex:
         return None, [_error(file, f"line {ex.lineno}", f"not valid JSON: {ex.msg}")]
+    except UnicodeDecodeError as ex:
+        return None, [_error(file, f"byte {ex.start}", "not saved as UTF-8")]
     except OSError as ex:
         return None, [_error(file, "", f"cannot be read: {ex.strerror}")]
     if not isinstance(content, dict):
@@ -258,16 +262,19 @@ def validate_library(library: Path) -> list[ConfigProblem]:
         return [ConfigProblem(library.name, "", "the icon library does not exist", Severity.ERROR)]
 
     problems: list[ConfigProblem] = []
-    icons = {path.stem for path in library.glob("*.ico")}
-    configs = {path.stem for path in library.glob("*.json")}
-    for name in sorted(icons - configs):
-        problems.append(
-            ConfigProblem(f"{name}.ico", "", "has no .json beside it, so it is never applied", Severity.WARNING)
-        )
-    for name in sorted(configs - icons):
-        problems.append(ConfigProblem(f"{name}.json", "", "has no .ico beside it, so it is ignored", Severity.WARNING))
-    for name in sorted(icons & configs):
-        problems.extend(validate_icon_config(library / f"{name}.json"))
+    # with their subfolders, as the library is read; archived icons are not
+    files = [path for path in sorted(library.rglob("*")) if ArchiveFolder.folder_name not in path.parts]
+    icons = {path.with_suffix(""): path for path in files if path.suffix.lower() == ".ico"}
+    configs = {path.with_suffix(""): path for path in files if path.suffix.lower() == ".json"}
+    for name, icon in icons.items():
+        if name not in configs:
+            problems.append(_warning(icon, "", "has no .json beside it, so it is never applied"))
+    for name, config in configs.items():
+        if name not in icons:
+            problems.append(_warning(config, "", "has no .ico beside it, so it is ignored"))
+    for name, config in configs.items():
+        if name in icons:
+            problems.extend(validate_icon_config(config))
     return problems
 
 
@@ -344,5 +351,14 @@ def libraries_of(folder: Path, exclude_name: str, app_name: str) -> Iterable[Pat
             continue
         icons_path = section.get("icons_path")
         if isinstance(icons_path, str) and icons_path:
-            found.append(Path(icons_path))
+            found.append(Path(get_converted_env_path(icons_path)))
     return found
+
+
+def validate_everything(folder: Path, exclude_name: str, app_name: str) -> list[ConfigProblem]:
+    """Every problem in the configuration folder and the libraries it names."""
+    problems = validate_config_folder(folder, exclude_name, app_name)
+    # several configurations may share one library; report it once
+    for library in dict.fromkeys(libraries_of(folder, exclude_name, app_name)):
+        problems.extend(validate_library(library))
+    return problems

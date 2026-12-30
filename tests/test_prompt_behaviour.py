@@ -145,11 +145,11 @@ class TestLoadingAConfigurationWithoutAPath:
         # no, keep the folder -> then the name for the new config
         prompt = ScriptedPrompt(False, "mine")
 
-        with pytest.raises(ValueError, match="No valid user configuration"):
+        with pytest.raises(ValueError, match="No search folders are specified"):
             factory(prompt).create(app_config(tmp_path, user_configs=str(empty)))
 
         # the template is written even though the run then has nothing usable
-        assert (empty / "mine").is_file()
+        assert (empty / "mine.config").is_file()
         assert (empty / AppConfigFactory.EXCLUDE_NAME).is_file()
 
     def test_an_empty_name_is_asked_for_again(self, tmp_path: Path):
@@ -157,10 +157,10 @@ class TestLoadingAConfigurationWithoutAPath:
         empty.mkdir()
         prompt = ScriptedPrompt(False, "", "second-try")
 
-        with pytest.raises(ValueError, match="No valid user configuration"):
+        with pytest.raises(ValueError, match="No search folders are specified"):
             factory(prompt).create(app_config(tmp_path, user_configs=str(empty)))
 
-        assert (empty / "second-try").is_file()
+        assert (empty / "second-try.config").is_file()
 
 
 class TestLoadingAConfigurationWithNobodyToAsk:

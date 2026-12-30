@@ -13,12 +13,11 @@ from icon_manager.content.models.matched import (
 )
 from icon_manager.crawler.filters import files_by_extension
 from icon_manager.data.ini_source import TextLineSource
-from icon_manager.helpers.decorator import execution, execution_action
-from icon_manager.interfaces.actions import Action, DeleteAction
+from icon_manager.helpers.decorator import execution
+from icon_manager.interfaces.actions import DeleteAction
 from icon_manager.interfaces.builder import FileCrawlerBuilder
 from icon_manager.interfaces.path import File, Folder, PathModel
 from icon_manager.library.models import IconSetting, LibraryIconFile
-from icon_manager.plan import Plan
 
 log = logging.getLogger(__name__)
 
@@ -67,13 +66,14 @@ class DesktopDeleteAction(DeleteAction):
         return can_execute and self.checker.is_app_file(entry)
 
 
-class DesktopIniController(ContentController[DesktopIniFile]):
+class DesktopIniController(ContentController):
     def __init__(
         self,
         user_config: UserConfig,
         builder: DesktopIniBuilder | None = None,
     ) -> None:
-        super().__init__(user_config, builder or DesktopIniBuilder(TextLineSource()))
+        super().__init__(user_config)
+        self.builder = builder or DesktopIniBuilder(TextLineSource())
         self.desktop_files: list[DesktopIniFile] = []
 
     @execution(message="Crawle & build DESKTOP.INI-files")
@@ -82,20 +82,9 @@ class DesktopIniController(ContentController[DesktopIniFile]):
         files = files_by_extension(folders, extensions)
         self.desktop_files = self.builder.build_models(files)
 
-    def plan_delete_content(self) -> Plan:
-        """What delete_content would remove, from the same entries it uses."""
-        return self._delete_action().plan("Delete desktop.ini files", self.user_config.name)
-
-    @execution_action(message="Deleted DESKTOP.INI-files")
     def _delete_action(self) -> DesktopDeleteAction:
-        """The action both delete_content and plan_delete_content work from."""
         checker = DesktopFileChecker(TextLineSource())
         return DesktopDeleteAction(self.user_config.name, self.desktop_files, checker)
-
-    def delete_content(self) -> Action:
-        action = self._delete_action()
-        action.execute()
-        return action
 
 
 # endregion

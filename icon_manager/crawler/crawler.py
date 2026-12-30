@@ -1,7 +1,7 @@
 import logging
 import os
 from collections.abc import Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 
 from icon_manager.crawler.filters import (
     action_for,
@@ -17,6 +17,29 @@ from icon_manager.rules.base import FolderAction
 log = logging.getLogger(__name__)
 
 
+def _entries(path: str, parent: Folder | None) -> list[os.DirEntry]:
+    """What is directly in ``path``; nothing if it cannot be read.
+
+    Folders like ``System Volume Information`` are listed but not readable.
+    Raising for one of them used to drop everything around it as well. A
+    root still raises: without it there is nothing to work on at all.
+    """
+    try:
+        with os.scandir(path) as entries:
+            return sorted(entries, key=lambda entry: entry.name)
+    except OSError as ex:
+        if parent is None:
+            raise
+        log.warning("Can not read %s: %s", path, ex.strerror)
+        return []
+
+
+def _is_folder(entry: os.DirEntry) -> bool:
+    """Whether to descend into ``entry``. Never through a link or junction,
+    which may lead back to a folder above it."""
+    return entry.is_dir(follow_symlinks=False) and not entry.is_junction()
+
+
 def crawle_folder(path: str, parent: Folder | None) -> Folder:
     """Read ``path`` and everything below it into a Folder tree.
 
@@ -24,10 +47,10 @@ def crawle_folder(path: str, parent: Folder | None) -> Folder:
     prune; the search folders go through :func:`crawl_search_folders`.
     """
     current = Folder.from_path(path, parent)
-    for entry in os.scandir(path):
-        if entry.is_dir():
+    for entry in _entries(path, parent):
+        if _is_folder(entry):
             current.folders.append(crawle_folder(entry.path, current))
-        else:
+        elif entry.is_file():
             current.files.append(File.from_path(entry.path, current))
     return current
 
@@ -47,10 +70,10 @@ def _attach_children(path: str, current: Folder) -> list[os.DirEntry]:
     filtered, which is where the saved I/O is.
     """
     child_dirs = []
-    for entry in os.scandir(path):
-        if entry.is_dir(follow_symlinks=False):
+    for entry in _entries(path, current.parent):
+        if _is_folder(entry):
             child_dirs.append(entry)
-        else:
+        elif entry.is_file():
             current.files.append(File.from_path(entry.path, current))
     current.folders = [Folder.from_path(entry.path, current) for entry in child_dirs]
     return child_dirs
@@ -170,7 +193,8 @@ def _crawl_root(name: str, root: SearchFolder, options: FilterOptions) -> Folder
     kept: list[Folder] = []
     with ThreadPoolExecutor(thread_name_prefix=prefix, max_workers=min(len(to_walk), 32)) as executor:
         tasks = {executor.submit(_crawl, entry.path, current, options, child_depth): entry for entry in to_walk}
-        for future in as_completed(tasks):
+        # in the order they were read, so a preview lists them the same way twice
+        for future in tasks:
             entry = tasks[future]
             try:
                 folder = future.result()
@@ -188,7 +212,7 @@ def _group_by_extension(files: Iterable[File], extensions: Sequence[str]) -> dic
     for file in files:
         if file.ext is None or not is_file_with_extensions(file, extensions):
             continue
-        grouped.setdefault(file.ext, []).append(file)
+        grouped.setdefault(file.ext.lower(), []).append(file)
     return grouped
 
 

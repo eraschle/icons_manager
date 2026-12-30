@@ -18,6 +18,7 @@ from icon_manager.interfaces.actions import DeleteAction
 from icon_manager.interfaces.path import IconSearchFolder, PathModel, SearchFolder
 from icon_manager.interfaces.progress import (
     CancelToken,
+    CountingProgress,
     LoggingProgress,
     NeverCancelled,
     NoProgress,
@@ -281,3 +282,27 @@ class TestTheCancelToken:
 
     def test_the_default_never_cancels(self):
         assert NeverCancelled().is_cancelled() is False
+
+
+class TestCountingAcrossConfigurations:
+    """User configurations run at the same time and share one sink."""
+
+    def test_a_second_start_adds_to_the_first(self):
+        progress = CountingProgress()
+
+        progress.start("Writing", total=3)
+        progress.advance()
+        progress.start("Writing", total=2)
+        progress.advance()
+
+        assert (progress.done, progress.total) == (2, 5)
+
+    def test_the_next_operation_starts_at_zero(self):
+        progress = CountingProgress()
+        progress.start("Writing", total=1)
+        progress.advance()
+        progress.finish()
+
+        progress.start("Deleting", total=4)
+
+        assert (progress.operation, progress.done, progress.total) == ("Deleting", 0, 4)

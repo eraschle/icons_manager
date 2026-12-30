@@ -51,8 +51,9 @@ class ConfigService:
         """Report progress and honour cancellation across this config's work."""
         self.progress = progress
         self.cancellation = cancellation
-        self.rules.progress = progress
-        self.rules.cancellation = cancellation
+        for worker in (self.rules, self.desktop, self.icon_folders, self.icon_files):
+            worker.progress = progress
+            worker.cancellation = cancellation
 
     @property
     def exclude(self) -> ExcludeManager:

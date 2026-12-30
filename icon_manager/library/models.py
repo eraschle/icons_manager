@@ -1,6 +1,7 @@
 import logging
 import os
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 from typing import Protocol
 
 from icon_manager.interfaces.path import FileModel, Folder, FolderModel, JsonFile, PathModel
@@ -42,10 +43,7 @@ class LibraryIconFile(IconFile):
         return self.__config
 
     def __create_config(self) -> JsonFile:
-        file_name = self.name_wo_extension
-        file_name = f"{file_name}{JsonFile.extension()}"
-        file_path = self.path.replace(self.name, file_name)
-        return JsonFile(file_path)
+        return JsonFile(self.sibling_path(f"{self.name_wo_extension}{JsonFile.extension()}"))
 
 
 class IconSetting:
@@ -121,8 +119,15 @@ class ArchiveFolder(FolderModel):
         """Where ``file`` goes inside this archive folder."""
         return type(file)(self.get_archive_path(file))
 
-    def is_archive(self, path: str) -> bool:
-        return path.startswith(self.path)
+    @classmethod
+    def is_archived(cls, path: str) -> bool:
+        """Whether ``path`` lies in an archive folder, at any depth.
+
+        Archiving puts an icon into an archive beside it, so a library with
+        subfolders has several. Only the top one used to be recognised, and
+        archiving again moved the others one archive deeper each time.
+        """
+        return cls.folder_name in Path(path).parts
 
 
 class IconSettingLookup(Protocol):

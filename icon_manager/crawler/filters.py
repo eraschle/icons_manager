@@ -72,7 +72,7 @@ def folders_by_name(folders: Sequence[Folder], names: Sequence[str]) -> list[Fol
 
 
 def is_file_with_extensions(file: File, extensions: Sequence[str]) -> bool:
-    return file.ext is not None and file.ext in extensions
+    return file.ext is not None and file.ext.lower() in extensions
 
 
 def _files_by_extension(files: list[File], extensions: Sequence[str] | None = None) -> list[File]:

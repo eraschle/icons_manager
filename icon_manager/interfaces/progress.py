@@ -12,6 +12,7 @@ The defaults do nothing, so the command line behaves exactly as it did and
 no caller has to pass anything.
 """
 
+from threading import Lock
 from typing import Protocol, runtime_checkable
 
 
@@ -80,7 +81,42 @@ class CancelToken(Cancellation):
         return self._cancelled
 
 
-class LoggingProgress(ProgressSink):
+class CountingProgress(ProgressSink):
+    """Counts across every operation that is running at the same time.
+
+    Several user configurations are processed concurrently and share one
+    sink. Each start() used to reset the count, so the figures jumped
+    between the configurations and none of them was right.
+    """
+
+    def __init__(self) -> None:
+        self.operation = ""
+        self.total: int | None = None
+        self.done = 0
+        self._running = 0
+        self._lock = Lock()
+
+    def start(self, operation: str, total: int | None = None) -> None:
+        with self._lock:
+            if self._running == 0:
+                self.operation, self.total, self.done = operation, total, 0
+            else:
+                self.total = None if self.total is None or total is None else self.total + total
+            self._running += 1
+
+    def advance(self, done: int = 1, detail: str = "") -> None:
+        with self._lock:
+            self.done += done
+
+    def finish(self) -> None:
+        with self._lock:
+            self._running = max(self._running - 1, 0)
+
+    def is_running(self) -> bool:
+        return self._running > 0
+
+
+class LoggingProgress(CountingProgress):
     """Logs a line every ``every`` items, for a long run on a terminal.
 
     Not a progress bar: the command line already logs what phase it is in,
@@ -89,22 +125,20 @@ class LoggingProgress(ProgressSink):
     """
 
     def __init__(self, log, every: int = 250) -> None:
+        super().__init__()
         self.log = log
         self.every = max(every, 1)
-        self.operation = ""
-        self.total: int | None = None
-        self.done = 0
-
-    def start(self, operation: str, total: int | None = None) -> None:
-        self.operation, self.total, self.done = operation, total, 0
 
     def advance(self, done: int = 1, detail: str = "") -> None:
-        self.done += done
+        super().advance(done, detail)
         if self.done % self.every:
             return
         of_total = f" of {self.total}" if self.total is not None else ""
         self.log.info("%s: %d%s", self.operation, self.done, of_total)
 
     def finish(self) -> None:
+        super().finish()
+        if self.is_running():
+            return
         if self.total is None or self.done != self.total:
             self.log.info("%s: %d done", self.operation, self.done)

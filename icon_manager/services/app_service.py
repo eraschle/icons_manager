@@ -1,7 +1,7 @@
 import logging
 import os
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 
 from icon_manager.config.app import AppConfig
 from icon_manager.config.user import UserConfig
@@ -11,7 +11,7 @@ from icon_manager.content.controller.icon_folder import IconFolderController
 from icon_manager.content.controller.rules_apply import RulesApplyController
 from icon_manager.interfaces.progress import Cancellation, NeverCancelled, NoProgress, ProgressSink
 from icon_manager.library.controller import IconLibraryController
-from icon_manager.plan import AppliedChange, Change, Outcome, Plan, Result
+from icon_manager.plan import AppliedChange, Change, Outcome, Plan, PlannedChange, Result
 from icon_manager.services.config_service import ConfigService
 
 log = logging.getLogger(__name__)
@@ -72,29 +72,23 @@ class IconsAppService:
         configuration that raises before it can produce a result gets one
         saying so, rather than vanishing into a log line.
         """
-        results: list[Result] = []
         if not concurrent or len(self.services) < 2:
+            results: list[Result] = []
             for service in self.services:
                 if self.cancellation.is_cancelled():
                     break
                 results.append(self._result_of(service, operation))
             return results
         with ThreadPoolExecutor(thread_name_prefix=operation, max_workers=thread_count(self.services)) as executor:
-            tasks = {executor.submit(self._result_of, service, operation): service for service in self.services}
-            for future in as_completed(tasks):
-                service = tasks[future]
-                try:
-                    results.append(future.result())
-                except Exception as exc:
-                    log.error("%r Exception: %s", service.user_config, exc)
-                    results.append(self._failure(service, operation, exc))
-        return results
+            tasks = [executor.submit(self._result_of, service, operation) for service in self.services]
+            # in the order of the configurations; _result_of never raises
+            return [task.result() for task in tasks]
 
     def _result_of(self, service: ConfigService, operation: str) -> Result:
         try:
             result = getattr(service, operation)()
         except Exception as exc:
-            log.error("%r Exception: %s", service.user_config, exc)
+            log.error("%s: %s", service.user_config.name, exc)
             return self._failure(service, operation, exc)
         return result if isinstance(result, Result) else Result(operation, service.user_config.name)
 
@@ -154,5 +148,7 @@ class IconsAppService:
             try:
                 plans.append(getattr(service, operation)())
             except Exception as exc:
-                log.error("%r Exception: %s", service.user_config, exc)
+                log.error("%s: %s", service.user_config.name, exc)
+                unavailable = PlannedChange(Change.SKIP, service.user_config.name, str(exc))
+                plans.append(Plan(operation, service.user_config.name, [unavailable]))
         return plans

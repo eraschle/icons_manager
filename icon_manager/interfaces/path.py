@@ -5,6 +5,7 @@ import subprocess
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from uuid import uuid4
 
 log = logging.getLogger(__name__)
@@ -116,7 +117,7 @@ def is_file(path: str, name: str, extension: str | None = None) -> bool:
 
 def get_files(path: str, extension: str | None = None) -> list[str]:
     """The file names directly in ``path``, optionally filtered by extension."""
-    return [name for name in os.listdir(path) if is_file(path, name, extension)]
+    return [name for name in sorted(os.listdir(path)) if is_file(path, name, extension)]
 
 
 def get_attr_bit_dict(attributes: Iterable[str], is_enable: bool) -> dict[str, str]:
@@ -188,7 +189,7 @@ class PathModel(ABC):
         """
         command = ["attrib", *(f"{value}{attr}" for attr, value in attributes.items()), self.path]
         try:
-            result = subprocess.run(command, capture_output=True, text=True, check=False)
+            result = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False)
         except (FileNotFoundError, OSError) as ex:
             log.debug("attrib is unavailable, cannot set %s on %s: %s", attributes, self.path, ex)
             return
@@ -240,7 +241,7 @@ class PathModel(ABC):
 class FileModel(PathModel):
     @classmethod
     def is_model(cls, path: str) -> bool:
-        return path.endswith(cls.extension())
+        return path.lower().endswith(cls.extension())
 
     @classmethod
     def extension(cls, with_point: bool = True) -> str:
@@ -259,7 +260,9 @@ class FileModel(PathModel):
     @property
     def name_wo_extension(self) -> str:
         extension = self.__class__.extension()
-        return self.name.replace(extension, "")
+        if not self.name.lower().endswith(extension.lower()):
+            return self.name
+        return self.name[: -len(extension)]
 
     def child_path(self, child_name: str) -> str:
         path = self.parent_path
@@ -312,7 +315,12 @@ class SearchFolder(FolderModel):
         self.uuid = uuid4()
 
     def is_path_entry(self, entry: PathModel) -> bool:
-        return entry.path.startswith(self.path)
+        """Whether ``entry`` is this folder or lies below it.
+
+        Compared by path component: as a plain prefix, ``C:\\work`` also
+        claimed everything in ``C:\\workspace``.
+        """
+        return Path(entry.path).is_relative_to(self.path)
 
 
 class IconSearchFolder(SearchFolder):

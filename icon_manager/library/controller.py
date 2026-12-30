@@ -96,14 +96,12 @@ class IconSettingBuilder(ModelBuilder[IconSetting]):
         self.rule_configs: dict[str, RuleManager] = {}
 
     def update_rules(self, rules: Iterable[File]):
-        """Update rule configurations from rule files.
+        """Replace the rule configurations by those in ``rules``.
 
-        Args:
-            rules: Iterable of rule files to process.
+        Replaced rather than merged: an interface reads the library again
+        within one session, and a config deleted meanwhile has to be gone.
         """
-        rule_configs = self.config_builder.build_models(rules)
-        for rule in rule_configs:
-            self.rule_configs[rule.name] = rule
+        self.rule_configs = {rule.name: rule for rule in self.config_builder.build_models(rules)}
 
     def build_icons(self, files: Iterable[File]) -> list[LibraryIconFile]:
         """Build LibraryIconFile instances from icon files.
@@ -214,9 +212,7 @@ class IconLibraryController:
         return settings
 
     def remove_archived_files(self, files: Iterable[File]) -> list[File]:
-        library_path = self.user_config.icons_path
-        archive = ArchiveFolder.get_archive_folder(library_path)
-        return list(filter(lambda file: not archive.is_archive(file.path), files))
+        return [file for file in files if not ArchiveFolder.is_archived(file.path)]
 
     def create_settings(self, content: dict[str, list[File]]):
         """Create settings from content dictionary.

@@ -1,27 +1,26 @@
 import argparse
 import logging
+import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from types import FrameType
 
 from icon_manager.config.app import AppConfig, AppConfigFactory, AppConfigs
 from icon_manager.data.json_source import JsonSource
-from icon_manager.helpers.environment import get_converted_env_path
 from icon_manager.helpers.logs import log_time
-from icon_manager.helpers.resource import app_config_template_path
 from icon_manager.interfaces.path import ConfigFile
 from icon_manager.interfaces.progress import CancelToken, LoggingProgress
-from icon_manager.interfaces.prompt import ConsolePrompt, UserPrompt
+from icon_manager.interfaces.prompt import ConsolePrompt, PromptNotAvailableError, UserPrompt
 from icon_manager.plan import Plan, Result, plan_report, result_report
 from icon_manager.problems import ConfigProblem, Severity, problem_report
 from icon_manager.rules.factory.manager import ExcludeManagerFactory
 from icon_manager.services.app_service import IconsAppService
 from icon_manager.validation.configs import (
-    libraries_of,
     read_json,
-    validate_config_folder,
-    validate_library,
+    validate_everything,
 )
 
 log = logging.getLogger(__name__)
@@ -97,7 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tui",
         action="store_true",
-        help="Opens the terminal interface (needs the 'tui' extra: pip install icons-manager[tui])",
+        help="Opens the terminal interface (needs the 'tui' extra)",
     )
     parser.add_argument(
         "--check",
@@ -120,14 +119,8 @@ def get_app_config(config_file: ConfigFile, prompt: UserPrompt | None = None) ->
 
 
 def get_service() -> IconsAppService:
-    app_config = AppConfigFactory.app_config_file()
-    if not app_config.exists():
-        app_template = ConfigFile(app_config_template_path())
-        app_template.copy_to(app_config)
     # the composition root: the command line has a terminal, so it can ask
-    app_config = get_app_config(app_config, ConsolePrompt())
-    service = IconsAppService(app_config)
-    return service
+    return IconsAppService(get_app_config(AppConfigFactory.app_config_file(), ConsolePrompt()))
 
 
 def config_folder_of(app_config: ConfigFile) -> Path | None:
@@ -147,7 +140,7 @@ def run_tui() -> int:
     try:
         from icon_manager.tui.app import run as run_app
     except ImportError:
-        print("The terminal interface needs textual: pip install 'icons-manager[tui]'")
+        print("The terminal interface needs textual: uv sync --extra tui, or pip install '.[tui]'")
         return 1
     run_app()
     return 0
@@ -172,10 +165,7 @@ def run_check() -> int:
         location = AppConfigs.USER_CONFIGS.value
         return report([ConfigProblem(app_config.name, location, "is missing or empty; it names the config folder")])
 
-    problems = list(validate_config_folder(folder, AppConfigFactory.EXCLUDE_NAME, AppConfigFactory.APP_CONFIG_NAME))
-    for library in libraries_of(folder, AppConfigFactory.EXCLUDE_NAME, AppConfigFactory.APP_CONFIG_NAME):
-        problems.extend(validate_library(Path(get_converted_env_path(str(library)))))
-
+    problems = validate_everything(folder, AppConfigFactory.EXCLUDE_NAME, AppConfigFactory.APP_CONFIG_NAME)
     if not problems:
         print(f"No problems found in {folder}")
         return 0
@@ -230,9 +220,19 @@ def run_content_options(service: IconsAppService, args: argparse.Namespace) -> l
     need find_existing_content first; applying matches crawls on its own.
     """
     service.setup_and_merge_user_service()
-    if args.delete or args.re_create:
-        service.find_existing_content()
-    return [result for operation, _ in requested(args, CONTENT_OPERATIONS) for result in getattr(service, operation)()]
+    missing = failed(service.find_existing_content()) if args.delete or args.re_create else []
+    done = [result for operation, _ in requested(args, CONTENT_OPERATIONS) for result in getattr(service, operation)()]
+    return missing + done
+
+
+def failed(results: Sequence[Result]) -> list[Result]:
+    """The results worth a line even though nobody asked for the step itself.
+
+    Reading the library and finding the existing content only prepare what
+    was asked for. When they work there is nothing to say; when they fail,
+    the operation after them has nothing to do, which looked like success.
+    """
+    return [result for result in results if not result.succeeded()]
 
 
 def plan_library_options(service: IconsAppService, args: argparse.Namespace) -> list[Plan]:
@@ -247,19 +247,22 @@ def plan_content_options(service: IconsAppService, args: argparse.Namespace) -> 
     return [plan for _, preview in requested(args, CONTENT_OPERATIONS) for plan in service.plan_for_each(preview)]
 
 
-def run_dry(service: IconsAppService, args: argparse.Namespace) -> None:
+def run_dry(service: IconsAppService, args: argparse.Namespace) -> int:
     """Report what the requested options would do, and write nothing."""
     service.setup()
-    service.create_settings()
+    unread = failed(service.create_settings())
     if args.library:
         plans = plan_library_options(service, args)
     elif args.content:
         plans = plan_content_options(service, args)
     else:
         log.warning("Nothing to do: pass --library or --content (see --help)")
-        return
+        return 0
+    if unread:
+        print(result_report(unread))
     report = plan_report(plans)
     print(report if report else "Nothing would change")
+    return 1 if unread else 0
 
 
 def run(service: IconsAppService, args: argparse.Namespace) -> int:
@@ -270,10 +273,9 @@ def run(service: IconsAppService, args: argparse.Namespace) -> int:
     nothing and a run that wrote everything ended the same way.
     """
     if args.dry_run:
-        run_dry(service, args)
-        return 0
+        return run_dry(service, args)
     service.setup()
-    service.create_settings()
+    unread = failed(service.create_settings())
     if args.library:
         results = run_library_options(service, args)
     elif args.content:
@@ -281,7 +283,7 @@ def run(service: IconsAppService, args: argparse.Namespace) -> int:
     else:
         log.warning("Nothing to do: pass --library or --content (see --help)")
         return 0
-    return report_results(results)
+    return report_results(unread + results)
 
 
 def report_results(results: Sequence[Result]) -> int:
@@ -294,29 +296,54 @@ def report_results(results: Sequence[Result]) -> int:
         print("Nothing was done")
         return 0
     print(result_report(results))
-    failed = sum(len(result.failures()) for result in results)
-    return 1 if failed else 0
+    return 1 if failed(results) else 0
+
+
+@contextmanager
+def stopping_on_interrupt(cancel: CancelToken) -> Iterator[None]:
+    """Let Ctrl+C stop the run after the folder in progress.
+
+    A handler rather than ``except KeyboardInterrupt``: the exception only
+    arrived here after the thread pool had been closed, and closing it waits
+    for everything still queued - so all remaining folders were written
+    before the run "stopped". Pressing it a second time interrupts as usual.
+    """
+
+    def stop(signum: int, frame: FrameType | None) -> None:
+        if cancel.is_cancelled():
+            raise KeyboardInterrupt
+        cancel.cancel()
+        log.warning("Stopping: finishing the folder in progress")
+
+    previous = signal.signal(signal.SIGINT, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 def main(argv: list[str] | None = None) -> int:
-    config_logger(logging.INFO)
     args = get_namespace_from_args(argv)
     if args.tui:
+        # before config_logger(): a log line on stderr would be written
+        # right across the interface, which shows warnings itself
         return run_tui()
+    config_logger(logging.INFO)
     if args.check:
         # before get_service(), which would create templates and ask for paths
         return run_check()
     start_time = datetime.now()
-    service = get_service()
+    try:
+        service = get_service()
+    except (ValueError, OSError, PromptNotAvailableError, EOFError) as ex:
+        # what is wrong is in the message; a traceback would only bury it
+        print(f"ERROR   {ex or 'the configuration is incomplete and there is no terminal to ask on'}")
+        return 1
     cancel = CancelToken()
     service.reporting_to(LoggingProgress(log), cancel)
-    try:
+    with stopping_on_interrupt(cancel):
         code = run(service, args)
-    except KeyboardInterrupt:
-        # the handler only sets the flag; the loops notice it and the run
-        # finishes with what it managed, rather than dying mid-write
-        cancel.cancel()
-        log.warning("Stopping: finishing the folder in progress")
+    if cancel.is_cancelled():
         code = 1
     log.info(log_time("Execution-Time".upper(), start_time))
     return code

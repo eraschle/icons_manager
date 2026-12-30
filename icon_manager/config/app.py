@@ -22,6 +22,16 @@ def get_paths(path: str, names: Iterable[str]) -> list[str]:
     return [os.path.join(path, name) for name in names]
 
 
+def default_config_folder() -> str:
+    """``%APPDATA%/Icon-Manager``, or the equivalent where there is no APPDATA.
+
+    Outside Windows the unresolved variable used to be taken literally, which
+    created a folder called ``%APPDATA%`` in the current directory.
+    """
+    base = os.getenv("APPDATA") or os.getenv("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "Icon-Manager")
+
+
 class AppConfig(Config):
     def __init__(
         self,
@@ -53,14 +63,13 @@ class AppConfigFactory:
     EXCLUDE_NAME = "excluded_rules.config"
 
     @classmethod
-    def app_config_path(cls, folder_path: str = "%APPDATA%/Icon-Manager") -> str:
-        folder_path = get_converted_env_path(folder_path)
-        if not os.path.isdir(folder_path):
-            os.makedirs(folder_path)
+    def app_config_path(cls, folder_path: str | None = None) -> str:
+        """Where the application configuration is, whether it exists or not."""
+        folder_path = default_config_folder() if folder_path is None else get_converted_env_path(folder_path)
         return os.path.join(folder_path, cls.APP_CONFIG_NAME)
 
     @classmethod
-    def app_config_file(cls, folder_path: str = "%APPDATA%/Icon-Manager") -> ConfigFile:
+    def app_config_file(cls, folder_path: str | None = None) -> ConfigFile:
         file_path = cls.app_config_path(folder_path)
         config_file = ConfigFile(file_path)
         return config_file
@@ -152,7 +161,7 @@ class AppConfigFactory:
 
     def create_user_template_config(self, folder_path: str) -> None:
         file_name = self.ask_user_for_config_file_name()
-        file_path = os.path.join(folder_path, file_name)
+        file_path = os.path.join(folder_path, f"{file_name}{ConfigFile.extension()}")
         user_config = ConfigFile(file_path)
         self.user_factory.create_template(user_config)
 
@@ -190,6 +199,7 @@ class AppConfigFactory:
 
     def create(self, file: ConfigFile) -> AppConfig:
         if not file.exists():
+            os.makedirs(file.parent_path, exist_ok=True)
             template_file = ConfigFile(app_config_template_path())
             template_file.copy_to(file)
         content = self.source.read(file)
