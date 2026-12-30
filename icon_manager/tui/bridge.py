@@ -13,10 +13,12 @@ Everything here therefore has to cross a thread boundary, which is what
 widgets and waits for it.
 """
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from time import monotonic
 
-from icon_manager.interfaces.progress import CancelToken, ProgressSink
+from icon_manager.interfaces.progress import CancelToken, CountingProgress
 from icon_manager.interfaces.prompt import PromptNotAvailableError, UserPrompt
 
 
@@ -37,33 +39,59 @@ class ProgressState:
         return min(self.done / self.total, 1.0)
 
 
-class TuiProgress(ProgressSink):
+class TuiProgress(CountingProgress):
     """Reports progress to a callback on the app's own thread.
 
     Takes ``to_app``, which is normally ``app.call_from_thread`` bound to the
     widget update: the sink itself is called from the worker thread and must
     not touch a widget directly.
+
+    ``interval`` is how many seconds lie at least between two reports. Each
+    one waits for the screen, so reporting every folder made a run several
+    times slower than on the command line. Start and finish are always
+    reported.
     """
 
-    def __init__(self, to_app: Callable[[ProgressState], None]) -> None:
+    def __init__(self, to_app: Callable[[ProgressState], None], interval: float = 0) -> None:
+        super().__init__()
         self.to_app = to_app
-        self.operation = ""
-        self.total: int | None = None
-        self.done = 0
+        self.interval = interval
+        self._reported_at = 0.0
 
     def start(self, operation: str, total: int | None = None) -> None:
-        self.operation, self.total, self.done = operation, total, 0
+        super().start(operation, total)
         self._publish("")
 
     def advance(self, done: int = 1, detail: str = "") -> None:
-        self.done += done
+        super().advance(done, detail)
+        now = monotonic()
+        if now - self._reported_at < self.interval:
+            return
+        self._reported_at = now
         self._publish(detail)
 
     def finish(self) -> None:
+        super().finish()
         self._publish("")
 
     def _publish(self, detail: str) -> None:
         self.to_app(ProgressState(self.operation, self.done, self.total, detail))
+
+
+class TuiLogHandler(logging.Handler):
+    """Shows warnings from the application in the interface.
+
+    Without a handler they would go to stderr, which is the same terminal
+    the interface is drawn on. Only the message: a failed change is listed
+    in the result table with its reason, so a traceback adds nothing here.
+    """
+
+    def __init__(self, to_app: Callable[[str, bool], None]) -> None:
+        super().__init__(logging.WARNING)
+        self.to_app = to_app
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.to_app(record.getMessage(), record.levelno >= logging.ERROR)
 
 
 class TuiCancel(CancelToken):

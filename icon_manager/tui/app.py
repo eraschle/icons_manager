@@ -18,6 +18,8 @@ import logging
 from collections.abc import Sequence
 from pathlib import Path
 
+from rich.markup import escape
+from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -41,12 +43,10 @@ from icon_manager.plan import Change, Outcome, Plan, Result
 from icon_manager.problems import ConfigProblem, Severity
 from icon_manager.rules.factory.manager import ExcludeManagerFactory
 from icon_manager.services.app_service import IconsAppService
-from icon_manager.tui.bridge import ProgressState, TuiCancel, TuiProgress, TuiPrompt
+from icon_manager.tui.bridge import ProgressState, TuiCancel, TuiLogHandler, TuiProgress, TuiPrompt
 from icon_manager.validation.configs import (
-    libraries_of,
     read_json,
-    validate_config_folder,
-    validate_library,
+    validate_everything,
 )
 
 log = logging.getLogger(__name__)
@@ -65,6 +65,18 @@ OPERATIONS: tuple[tuple[str, str, str, str], ...] = (
 The same pairing the command line keeps, for the same reason: an operation
 without a preview must not be reachable.
 """
+
+WORKS_ON_EXISTING = frozenset({"re_apply_matched_icons", "delete_icon_settings"})
+"""Operations on what an earlier run wrote, which has to be found first."""
+
+
+def plain(value: str, style: str = "") -> Text:
+    """``value`` as it is.
+
+    A str in a table cell is parsed as markup, so a folder called ``[old]``
+    lost its name and one called ``[/old]`` ended the app.
+    """
+    return Text(value, style=style)
 
 
 class AskScreen(ModalScreen[str | None]):
@@ -85,8 +97,8 @@ class AskScreen(ModalScreen[str | None]):
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
             if self.information:
-                yield Static(self.information, id="dialog-information")
-            yield Label(self.message)
+                yield Static(self.information, id="dialog-information", markup=False)
+            yield Label(self.message, markup=False)
             if self.kind == "confirm":
                 with Horizontal(id="dialog-buttons"):
                     yield Button("Yes", variant="primary", id="yes")
@@ -124,15 +136,19 @@ class IconManagerApp(App[None]):
     TITLE = "Icon Manager"
     BINDINGS = [
         ("q", "quit", "Quit"),
+        ("x", "run_previewed", "Run previewed"),
         ("r", "reload", "Reload config"),
         ("c", "cancel", "Cancel run"),
     ]
 
-    def __init__(self, config_folder: Path | None = None) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self.config_folder = config_folder
         self.service: IconsAppService | None = None
         self.cancel = TuiCancel()
+        self.progress = TuiProgress(lambda state: self.call_from_thread(self.show_progress, state), interval=0.1)
+        self.log_handler = TuiLogHandler(self._log_from_any_thread)
+        self.busy = False
+        self.pressed_last = OPERATIONS[0][2]
         self.pending: tuple[str, str] | None = None
         """The operation a preview was shown for, waiting to be run."""
 
@@ -155,7 +171,7 @@ class IconManagerApp(App[None]):
                 yield Static("Preview", classes="heading", id="table-heading")
                 yield DataTable(id="changes", cursor_type="row")
                 yield ProgressBar(id="progress", show_eta=False)
-                yield RichLog(id="messages", markup=True, wrap=True)
+                yield RichLog(id="messages", markup=True, wrap=True, max_lines=1000)
         yield Footer()
 
     def on_mount(self) -> None:
@@ -164,19 +180,34 @@ class IconManagerApp(App[None]):
         changes = self.query_one("#changes", DataTable)
         changes.add_columns("What", "Path", "Detail")
         self.query_one("#progress", ProgressBar).display = False
-        self.load_configuration()
+        logging.getLogger().addHandler(self.log_handler)
+        self.start_loading()
+
+    def on_unmount(self) -> None:
+        logging.getLogger().removeHandler(self.log_handler)
 
     # --- messages -------------------------------------------------------
 
     def say(self, message: str) -> None:
         self.query_one("#messages", RichLog).write(message)
 
+    def _log_from_any_thread(self, message: str, is_error: bool) -> None:
+        colour = "red" if is_error else "yellow"
+        # not call_from_thread: a warning may also come from the app's own thread
+        self.call_later(self.say, f"[{colour}]{escape(message)}[/{colour}]")
+
     def set_busy(self, busy: bool) -> None:
+        self.busy = busy
         for button in self.query(".operation").results(Button):
             button.disabled = busy
         self.query_one("#cancel", Button).disabled = not busy
         self.query_one("#apply", Button).disabled = busy or self.pending is None
         self.query_one("#progress", ProgressBar).display = busy
+        if not busy and self.focused is None:
+            # disabling the buttons took the focus from the one just pressed.
+            # Back to that one, not on to "Run previewed": pressing Enter
+            # twice must not carry out what was only meant to be looked at
+            self.query_one(f"#op-{self.pressed_last}", Button).focus()
 
     def show_progress(self, state: ProgressState) -> None:
         bar = self.query_one("#progress", ProgressBar)
@@ -187,7 +218,20 @@ class IconManagerApp(App[None]):
     # --- the configuration ----------------------------------------------
 
     def action_reload(self) -> None:
+        if not self.busy:
+            self.start_loading()
+
+    def start_loading(self) -> None:
+        # a preview made with the configuration from before must not be run
+        # with the one that is read now
+        self.forget_preview()
+        self.set_busy(True)
         self.load_configuration()
+
+    def forget_preview(self) -> None:
+        self.pending = None
+        self.query_one("#changes", DataTable).clear()
+        self.query_one("#table-heading", Static).update("Preview")
 
     @work(thread=True, exclusive=True, group="config")
     def load_configuration(self) -> None:
@@ -196,28 +240,41 @@ class IconManagerApp(App[None]):
         Runs in a worker because AppConfigFactory may ask questions, and the
         answers come from a modal screen on the app's own thread.
         """
+        self.service = None
+        try:
+            self._load()
+        except Exception as ex:
+            self.call_from_thread(self.say, f"[red]{escape(str(ex))}[/red]")
+        finally:
+            self.call_from_thread(self.set_busy, False)
+
+    def _load(self) -> None:
         self.call_from_thread(self.say, "[dim]Reading the configuration…[/dim]")
-        folder = self.config_folder or self._config_folder_from_app_config()
-        problems = self._configuration_problems(folder) if folder else []
-        self.call_from_thread(self.show_problems, problems)
+        folder = self._config_folder_from_app_config()
+        self.call_from_thread(self.show_problems, self._configuration_problems(folder) if folder else [])
 
         prompt = TuiPrompt(lambda kind, message, info: self.call_from_thread(self._ask, kind, message, info))
-        try:
-            config = self._read_app_config(prompt)
-        except Exception as ex:
-            self.call_from_thread(self.say, f"[red]{ex}[/red]")
-            return
+        config = self._read_app_config(prompt)
+        config.validate()
         service = IconsAppService(config)
-        service.reporting_to(
-            TuiProgress(lambda state: self.call_from_thread(self.show_progress, state)),
-            self.cancel,
-        )
         service.setup()
-        service.create_settings()
+        failed = self._say_failures(service.create_settings())
         service.setup_and_merge_user_service()
+        # kept even if a library could not be read: every preview reads it
+        # again, so correcting the file is enough
         self.service = service
-        names = ", ".join(user.name for user in config.user_configs)
-        self.call_from_thread(self.say, f"[green]Ready[/green] — {names}")
+        ready = [user.name for user in config.user_configs if user.name not in failed]
+        if ready:
+            self.call_from_thread(self.say, f"[green]Ready[/green] — {escape(', '.join(ready))}")
+
+    def _say_failures(self, results: Sequence[Result]) -> set[str]:
+        """Show what failed, and return the configurations it failed for."""
+        failed = [result for result in results if not result.succeeded()]
+        for result in failed:
+            for change in result.failures():
+                message = escape(f"{result.config_name}: {change.detail}")
+                self.call_from_thread(self.say, f"[red]{message}[/red]")
+        return {result.config_name for result in failed}
 
     def _ask(self, kind: str, message: str, information: str | None) -> str | None:
         """Push the dialog and wait for it, on the app's own thread."""
@@ -233,10 +290,7 @@ class IconManagerApp(App[None]):
 
     def _configuration_problems(self, folder: Path) -> list[ConfigProblem]:
         exclude, app_name = AppConfigFactory.EXCLUDE_NAME, AppConfigFactory.APP_CONFIG_NAME
-        problems = list(validate_config_folder(folder, exclude, app_name))
-        for library in libraries_of(folder, exclude, app_name):
-            problems.extend(validate_library(library))
-        return problems
+        return validate_everything(folder, exclude, app_name)
 
     def _read_app_config(self, prompt: TuiPrompt) -> AppConfig:
         app_config = AppConfigFactory.app_config_file()
@@ -249,10 +303,10 @@ class IconManagerApp(App[None]):
         for problem in problems:
             colour = "red" if problem.severity is Severity.ERROR else "yellow"
             table.add_row(
-                f"[{colour}]{problem.severity.value}[/{colour}]",
-                problem.file,
-                problem.location,
-                problem.message,
+                plain(problem.severity.value, colour),
+                plain(problem.file),
+                plain(problem.location),
+                plain(problem.message),
             )
         errors = sum(1 for problem in problems if problem.severity is Severity.ERROR)
         warnings = len(problems) - errors
@@ -263,70 +317,89 @@ class IconManagerApp(App[None]):
 
     # --- previewing and running -------------------------------------------
 
+    def begin(self) -> None:
+        """Get ready for a preview or a run, on the app's own thread.
+
+        With a token of its own: a cancel is meant for what is running, and
+        the token cannot be reset, so reusing it stopped everything after.
+        """
+        self.cancel = TuiCancel()
+        if self.service is not None:
+            self.service.reporting_to(self.progress, self.cancel)
+        self.set_busy(True)
+
     @on(Button.Pressed, ".operation")
     def operation_pressed(self, event: Button.Pressed) -> None:
+        if self.busy:
+            return
+        if self.service is None:
+            self.say("[red]No configuration loaded[/red]")
+            return
         operation = str(event.button.id).removeprefix("op-")
-        preview = next(entry[3] for entry in OPERATIONS if entry[2] == operation)
-        label = next(entry[0] for entry in OPERATIONS if entry[2] == operation)
-        self.pending = (operation, label)
-        self.preview(preview, label)
+        label, _, _, preview = next(entry for entry in OPERATIONS if entry[2] == operation)
+        self.pressed_last = operation
+        self.forget_preview()
+        self.begin()
+        self.preview(self.service, operation, preview, label)
 
     @work(thread=True, exclusive=True, group="run")
-    def preview(self, preview: str, label: str) -> None:
-        """Ask the service what the operation would do, and show it."""
-        service = self.service
-        if service is None:
-            self.call_from_thread(self.say, "[red]No configuration loaded[/red]")
-            return
-        self.call_from_thread(self.set_busy, True)
+    def preview(self, service: IconsAppService, operation: str, preview: str, label: str) -> None:
+        """Ask the service what the operation would do, and show it.
+
+        Reads the library again first: an operation before this one, or an
+        editor beside it, may have changed the rules.
+        """
         try:
+            self._say_failures(service.create_settings())
+            if operation in WORKS_ON_EXISTING:
+                self._say_failures(service.find_existing_content())
             plans = service.plan_for_each(preview)
+            self.call_from_thread(self.show_plans, plans, operation, label)
+        except Exception as ex:
+            self.call_from_thread(self.say, f"[red]{escape(f'{label} failed: {ex}')}[/red]")
         finally:
             self.call_from_thread(self.set_busy, False)
-        self.call_from_thread(self.show_plans, plans, label)
 
-    def show_plans(self, plans: Sequence[Plan], label: str) -> None:
+    def show_plans(self, plans: Sequence[Plan], operation: str, label: str) -> None:
         self.query_one("#table-heading", Static).update(f"Preview — {label}")
         table = self.query_one("#changes", DataTable)
         table.clear()
         for plan in plans:
             for change in plan.changes:
                 colour = "yellow" if change.change is Change.SKIP else "cyan"
-                table.add_row(f"[{colour}]{change.change.value}[/{colour}]", change.path, change.detail)
-        total = sum(len(plan.changes) for plan in plans)
+                table.add_row(plain(change.change.value, colour), plain(change.path), plain(change.detail))
+        if self.cancel.is_cancelled():
+            # it lists only part of what running it would do
+            self.say(f"[bold]{label}[/bold]: preview stopped, so it can not be run")
+            return
+        total = sum(change.change is not Change.SKIP for plan in plans for change in plan.changes)
         self.say(f"[bold]{label}[/bold] would make {total} change(s) — nothing written yet")
-        self.query_one("#apply", Button).disabled = total == 0
+        self.pending = (operation, label) if total else None
 
     @on(Button.Pressed, "#apply")
     def apply_pressed(self) -> None:
-        if self.pending is None:
+        self.action_run_previewed()
+
+    def action_run_previewed(self) -> None:
+        if self.busy or self.pending is None or self.service is None:
             return
         operation, label = self.pending
-        self.cancel = TuiCancel()
-        if self.service is not None:
-            self.service.cancellation = self.cancel
-            for service in self.service.services:
-                service.cancellation = self.cancel
-                service.rules.cancellation = self.cancel
-        self.run_operation(operation, label)
+        self.pending = None
+        self.begin()
+        self.run_operation(self.service, operation, label)
 
     @work(thread=True, exclusive=True, group="run")
-    def run_operation(self, operation: str, label: str) -> None:
+    def run_operation(self, service: IconsAppService, operation: str, label: str) -> None:
         """Carry the previewed operation out, reporting as it goes."""
-        service = self.service
-        if service is None:
-            return
-        self.call_from_thread(self.set_busy, True)
         try:
-            if operation in ("delete_icon_settings", "re_apply_matched_icons"):
-                service.find_existing_content()
+            if operation in WORKS_ON_EXISTING:
+                self._say_failures(service.find_existing_content())
             results = getattr(service, operation)()
+            self.call_from_thread(self.show_results, results, label)
         except Exception as ex:
-            self.call_from_thread(self.say, f"[red]{label} failed: {ex}[/red]")
-            return
+            self.call_from_thread(self.say, f"[red]{escape(f'{label} failed: {ex}')}[/red]")
         finally:
             self.call_from_thread(self.set_busy, False)
-        self.call_from_thread(self.show_results, results, label)
 
     def show_results(self, results: Sequence[Result], label: str) -> None:
         self.query_one("#table-heading", Static).update(f"Result — {label}")
@@ -339,20 +412,26 @@ class IconManagerApp(App[None]):
                 counts[change.outcome] = counts.get(change.outcome, 0) + 1
                 colour = colours[change.outcome]
                 table.add_row(
-                    f"[{colour}]{change.outcome.value}[/{colour}]",
-                    change.path,
-                    change.detail or change.change.value,
+                    plain(change.outcome.value, colour),
+                    plain(change.path),
+                    plain(change.detail or change.change.value),
                 )
         summary = ", ".join(f"{count} {outcome.value}" for outcome, count in sorted(counts.items()))
-        self.say(f"[bold]{label}[/bold]: {summary or 'nothing to do'}")
-        self.pending = None
-        self.query_one("#apply", Button).disabled = True
+        stopped = " — stopped early" if self.cancel.is_cancelled() else ""
+        self.say(f"[bold]{label}[/bold]: {summary or 'nothing to do'}{stopped}")
         self.sub_title = ""
 
     # --- cancelling -------------------------------------------------------
 
     def action_cancel(self) -> None:
-        self.cancel_run()
+        if self.busy:
+            self.cancel_run()
+
+    async def action_quit(self) -> None:
+        # the worker thread outlives the screen; without this it would go on
+        # writing after the user has left
+        self.cancel.cancel()
+        await super().action_quit()
 
     @on(Button.Pressed, "#cancel")
     def cancel_pressed(self) -> None:
@@ -363,14 +442,9 @@ class IconManagerApp(App[None]):
         self.say("[yellow]Stopping — the folder in progress finishes first[/yellow]")
 
 
-def run(config_folder: Path | None = None) -> None:
+def run() -> None:
     """Start the interface."""
-    IconManagerApp(config_folder).run()
+    IconManagerApp().run()
 
 
-def make_app(config_folder: Path | None = None) -> IconManagerApp:
-    """The app, unstarted. Used by the tests."""
-    return IconManagerApp(config_folder)
-
-
-__all__ = ["AskScreen", "IconManagerApp", "make_app", "run"]
+__all__ = ["AskScreen", "IconManagerApp", "run"]

@@ -91,6 +91,17 @@ class TestTheProgressAdapter:
 
         assert seen[-1].done == 1
 
+    def test_an_interval_leaves_out_what_is_too_soon_but_never_the_end(self):
+        seen: list[ProgressState] = []
+        progress = TuiProgress(seen.append, interval=60)
+
+        progress.start("Writing", total=100)
+        for _ in range(100):
+            progress.advance()
+        progress.finish()
+
+        assert [state.done for state in seen] == [0, 1, 100]
+
 
 class TestThePromptAdapter:
     def test_a_folder_answer_comes_back(self):
@@ -169,7 +180,7 @@ class TestTheOperationTable:
 
 class TestTheApp:
     async def test_it_starts_and_reports_the_configuration(self, configured: Path):
-        app = IconManagerApp(configured / "configs")
+        app = IconManagerApp()
 
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
@@ -179,7 +190,7 @@ class TestTheApp:
             assert app.service is not None
 
     async def test_a_preview_writes_nothing(self, configured: Path):
-        app = IconManagerApp(configured / "configs")
+        app = IconManagerApp()
 
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
@@ -194,7 +205,7 @@ class TestTheApp:
             assert app.query_one("#changes", DataTable).row_count > 0
 
     async def test_running_the_previewed_operation_writes(self, configured: Path):
-        app = IconManagerApp(configured / "configs")
+        app = IconManagerApp()
         workspace = configured / "workspace"
 
         async with app.run_test(size=(120, 40)) as pilot:
@@ -214,7 +225,7 @@ class TestTheApp:
         assert written == ["docs"]
 
     async def test_the_result_replaces_the_preview_in_the_table(self, configured: Path):
-        app = IconManagerApp(configured / "configs")
+        app = IconManagerApp()
 
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
@@ -233,7 +244,7 @@ class TestTheApp:
             assert app.pending is None, "the preview is spent once it has been run"
 
     async def test_the_preview_button_is_disabled_until_there_is_one(self, configured: Path):
-        app = IconManagerApp(configured / "configs")
+        app = IconManagerApp()
 
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
@@ -248,7 +259,7 @@ class TestTheApp:
             assert app.query_one("#apply", Button).disabled is False
 
     async def test_cancelling_sets_the_token(self, configured: Path):
-        app = IconManagerApp(configured / "configs")
+        app = IconManagerApp()
 
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
@@ -266,7 +277,7 @@ class TestTheApp:
         write_json(configs / "broken.config", {"config": {"project_depth": "one"}})
         app_file = write_json(configs / AppConfigFactory.APP_CONFIG_NAME, {"user_configs": str(configs)})
         monkeypatch.setattr(AppConfigFactory, "app_config_file", classmethod(lambda cls, *a: ConfigFile(str(app_file))))
-        app = IconManagerApp(configs)
+        app = IconManagerApp()
 
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
