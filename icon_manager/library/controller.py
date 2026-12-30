@@ -2,14 +2,12 @@ import logging
 from collections.abc import Iterable, Sequence
 
 from icon_manager.config.user import UserConfig
-from icon_manager.content.models.matched import IconSetting
-from icon_manager.helpers.resource import icon_setting_template
+from icon_manager.helpers.resource import icon_setting_template_path
 from icon_manager.interfaces.actions import DeleteAction
 from icon_manager.interfaces.builder import FileCrawlerBuilder, ModelBuilder
-from icon_manager.interfaces.controller import IConfigHandler, ISettingsHandler
 from icon_manager.interfaces.path import File, FileModel, JsonFile, PathModel
-from icon_manager.library.models import (ArchiveFolder, IconFile,
-                                         LibraryIconFile)
+from icon_manager.library.models import ArchiveFolder, IconFile, IconSetting, LibraryIconFile
+from icon_manager.plan import AppliedChange, Change, Outcome, Plan, PlannedChange, Result
 from icon_manager.rules.factory.manager import RuleManagerFactory
 from icon_manager.rules.manager import RuleManager
 
@@ -19,32 +17,32 @@ log = logging.getLogger(__name__)
 class RuleManagerBuilder(FileCrawlerBuilder[RuleManager]):
     """Builder for creating RuleManager instances from files."""
 
-    def __init__(self, factory: RuleManagerFactory = RuleManagerFactory()) -> None:
+    def __init__(self, factory: RuleManagerFactory | None = None) -> None:
         """Initialize RuleManagerBuilder with a factory.
 
         Args:
-            factory: Factory for creating RuleManager instances.
+            factory: Factory for creating RuleManager instances. A fresh one
+                is built when omitted; it caches the config template, so it
+                must not be shared between user configurations.
         """
-        self.factory = factory
+        self.factory = factory or RuleManagerFactory()
 
-    def can_build_file(self, file: File, **kwargs) -> bool:
+    def can_build_file(self, file: File) -> bool:
         """Check if file can be built into a RuleManager.
 
         Args:
             file: File to check.
-            **kwargs: Additional arguments.
 
         Returns:
             True if file is a JSON file, False otherwise.
         """
         return JsonFile.is_model(file.path)
 
-    def build_file_model(self, file: File, **kwargs) -> RuleManager | None:
+    def build_file_model(self, file: File) -> RuleManager | None:
         """Build a RuleManager from a file.
 
         Args:
             file: File to build from.
-            **kwargs: Additional arguments.
 
         Returns:
             RuleManager instance or None if creation fails.
@@ -55,24 +53,22 @@ class RuleManagerBuilder(FileCrawlerBuilder[RuleManager]):
 class LibraryIconFileBuilder(FileCrawlerBuilder[LibraryIconFile]):
     """Builder for creating LibraryIconFile instances from files."""
 
-    def can_build_file(self, file: File, **kwargs) -> bool:
+    def can_build_file(self, file: File) -> bool:
         """Check if file can be built into a LibraryIconFile.
 
         Args:
             file: File to check.
-            **kwargs: Additional arguments.
 
         Returns:
             True if file is a valid icon file, False otherwise.
         """
         return LibraryIconFile.is_model(file.name)
 
-    def build_file_model(self, file: File, **kwargs) -> LibraryIconFile | None:
+    def build_file_model(self, file: File) -> LibraryIconFile | None:
         """Build a LibraryIconFile from a file.
 
         Args:
             file: File to build from.
-            **kwargs: Additional arguments.
 
         Returns:
             LibraryIconFile instance or None if creation fails.
@@ -85,8 +81,8 @@ class IconSettingBuilder(ModelBuilder[IconSetting]):
 
     def __init__(
         self,
-        icon_builder: LibraryIconFileBuilder = LibraryIconFileBuilder(),
-        config_builder: RuleManagerBuilder = RuleManagerBuilder(),
+        icon_builder: LibraryIconFileBuilder | None = None,
+        config_builder: RuleManagerBuilder | None = None,
     ) -> None:
         """Initialize IconSettingBuilder with builders for icons and configurations.
 
@@ -95,8 +91,8 @@ class IconSettingBuilder(ModelBuilder[IconSetting]):
             config_builder: Builder for creating RuleManager instances.
         """
         super().__init__()
-        self.icon_builder = icon_builder
-        self.config_builder = config_builder
+        self.icon_builder = icon_builder or LibraryIconFileBuilder()
+        self.config_builder = config_builder or RuleManagerBuilder()
         self.rule_configs: dict[str, RuleManager] = {}
 
     def update_rules(self, rules: Iterable[File]):
@@ -131,33 +127,34 @@ class IconSettingBuilder(ModelBuilder[IconSetting]):
         """
         return self.rule_configs.get(model.name_wo_extension, None)
 
-    def can_build(self, model: PathModel) -> bool:
-        """Check if model can be built into an IconSetting.
+    def can_build(self, entry: PathModel) -> bool:
+        """Whether ``entry`` is a library icon that has a rule config.
 
         Args:
-            model: PathModel to check.
+            entry: PathModel to check.
 
         Returns:
-            True if model is a LibraryIconFile with associated config, False otherwise.
+            True for a LibraryIconFile with an associated config.
         """
-        if not isinstance(model, LibraryIconFile):
+        if not isinstance(entry, LibraryIconFile):
             return False
-        config = self.get_rule_manager(model)
-        return config is not None
+        return self.get_rule_manager(entry) is not None
 
-    def build_model(self, file: LibraryIconFile) -> IconSetting | None:
-        """Build an IconSetting from a LibraryIconFile.
+    def build_model(self, node: PathModel) -> IconSetting | None:
+        """Pair a library icon with its rule config.
 
         Args:
-            file: LibraryIconFile to build from.
+            node: the LibraryIconFile to build from.
 
         Returns:
-            IconSetting instance or None if no config found.
+            IconSetting instance, or None if the icon has no config.
         """
-        config = self.get_rule_manager(file)
+        if not isinstance(node, LibraryIconFile):
+            return None
+        config = self.get_rule_manager(node)
         if config is None:
             return None
-        return IconSetting(file, config)
+        return IconSetting(node, config)
 
     def update_config(self, setting: IconSetting, template_file: JsonFile) -> None:
         """Update configuration for an icon setting.
@@ -170,7 +167,7 @@ class IconSettingBuilder(ModelBuilder[IconSetting]):
         self.config_builder.factory.update(config, template_file)
 
 
-class IconLibraryController(IConfigHandler, ISettingsHandler):
+class IconLibraryController:
     """Controller for managing icon library operations.
 
     This controller handles the creation, management, and archiving of icon settings,
@@ -213,7 +210,7 @@ class IconLibraryController(IConfigHandler, ISettingsHandler):
         # settings = copy.deepcopy(self.settings(clean_empty=True))
         settings = self.settings(clean_empty=True)
         for setting in settings:
-            setting.set_before_or_after(before_or_after)
+            setting.setup_rules(before_or_after)
         return settings
 
     def remove_archived_files(self, files: Iterable[File]) -> list[File]:
@@ -242,40 +239,58 @@ class IconLibraryController(IConfigHandler, ISettingsHandler):
         for setting in self._settings:
             setting.manager.clean_empty()
 
-    def create_icon_configs(self):
+    def create_icon_configs(self) -> Result:
         """Create configuration files for icons that don't have them."""
-        template = icon_setting_template()
+        template = JsonFile(icon_setting_template_path())
+        changes: list[AppliedChange] = []
         for icon_file in self.library_icons:
             icon_config = icon_file.get_config()
             if icon_config.exists():
                 continue
-            template.copy_to(icon_config)
-            log.info(f"Created template for {icon_file.name_wo_extension}")
+            changes.append(self._attempt(Change.CONFIG, icon_config.path, template.copy_to, icon_config))
+        return Result("Create library configs", self.user_config.name, changes)
 
-    def update_icon_configs(self):
+    def update_icon_configs(self) -> Result:
         """Update all icon configuration files with template data."""
-        template = icon_setting_template()
-        for setting in self._settings:
-            self.builder.update_config(setting, template)
+        template = JsonFile(icon_setting_template_path())
+        changes = [
+            self._attempt(Change.CONFIG, setting.manager.config.path, self.builder.update_config, setting, template)
+            for setting in self._settings
+        ]
+        return Result("Update library configs", self.user_config.name, changes)
 
-    def delete_icon_configs(self):
+    def delete_icon_configs(self) -> Result:
         """Delete all icon configuration files."""
         configs = [setting.manager.config for setting in self._settings]
         action = DeleteAction(None, configs)
         action.execute()
-        if not action.any_executed():
-            return
-        log.info(action.get_log_message(RuleManager))
+        if action.any_executed():
+            log.info(action.get_log_message(RuleManager))
+        return action.result("Delete library configs")
 
-    def archive_library(self):
+    def archive_library(self) -> Result:
         """Archive empty settings in the library."""
+        changes: list[AppliedChange] = []
         for setting in self._settings:
             if not setting.is_empty():
                 continue
-            archive_files = setting.archive_files()
-            for file in archive_files:
-                self.archive_file(file)
-            log.info(f"Archive {len(archive_files)} of {setting.name}")
+            for file in setting.archive_files():
+                changes.append(self._attempt(Change.ARCHIVE, file.path, self.archive_file, file))
+        return Result("Archive library", self.user_config.name, changes)
+
+    @staticmethod
+    def _attempt(change: Change, path: str, write, *args) -> AppliedChange:
+        """Carry out one write and say how it turned out.
+
+        The library wrote without an Action, so a failing copy ended the
+        whole operation and the caller learned nothing about it.
+        """
+        try:
+            write(*args)
+        except Exception as ex:
+            log.exception("%s: %s", path, ex)
+            return AppliedChange(change, path, Outcome.FAILED, str(ex))
+        return AppliedChange(change, path, Outcome.DONE)
 
     def archive_file(self, file: FileModel):
         """Archive a single file.
@@ -301,6 +316,39 @@ class IconLibraryController(IConfigHandler, ISettingsHandler):
         if not folder.exists():
             folder.create()
         return folder
+
+    # --- previews -------------------------------------------------------
+    # Each reads the same state its operation writes from, so a dry run and
+    # a real run cannot disagree about what would happen.
+
+    def plan_create_icon_configs(self) -> Plan:
+        changes = [
+            PlannedChange(Change.CONFIG, icon.get_config().path, "a new rule config from the template")
+            for icon in self.library_icons
+            if not icon.get_config().exists()
+        ]
+        return Plan("Create library configs", self.user_config.name, changes)
+
+    def plan_update_icon_configs(self) -> Plan:
+        changes = [
+            PlannedChange(Change.CONFIG, setting.manager.config.path, "refreshed from the template")
+            for setting in self._settings
+        ]
+        return Plan("Update library configs", self.user_config.name, changes)
+
+    def plan_delete_icon_configs(self) -> Plan:
+        configs = [setting.manager.config for setting in self._settings]
+        return DeleteAction(None, configs).plan("Delete library configs", self.user_config.name)
+
+    def plan_archive_library(self) -> Plan:
+        changes: list[PlannedChange] = []
+        for setting in self._settings:
+            if not setting.is_empty():
+                continue
+            for file in setting.archive_files():
+                destination = ArchiveFolder.get_archive_folder(file).get_archive_path(file)
+                changes.append(PlannedChange(Change.ARCHIVE, file.path, f"to {destination}"))
+        return Plan("Archive library", self.user_config.name, changes)
 
     def setting_by_icon(self, icon: IconFile) -> IconSetting | None:
         """Find setting by icon file.

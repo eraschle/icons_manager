@@ -1,8 +1,8 @@
 """Drive the real CLI on a real directory tree.
 
-The mock-based tests check which collaborator is called, which is why they
-stayed green while ``--content --create`` did not write a single desktop.ini.
-These tests only look at what ends up on disk.
+From argv to the files on disk, with nothing in between replaced except the
+Windows ``attrib`` call. Two user configurations with same-named folders run
+side by side, so an icon of the wrong configuration shows up here as well.
 """
 
 import json
@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 
 from icon_manager import __main__ as cli
-from icon_manager.crawler import filters
 from icon_manager.interfaces.path import PathModel
 
 
@@ -99,8 +98,6 @@ def attributes(monkeypatch) -> list[str]:
 @pytest.fixture
 def workspace(tmp_path, monkeypatch, attributes) -> Workspace:
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
-    monkeypatch.setattr(filters, "EXCLUDED_FOLDERS", [])
-    monkeypatch.setattr(filters, "PROJECT_FOLDERS", [])
     return Workspace(tmp_path)
 
 

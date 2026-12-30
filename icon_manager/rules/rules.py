@@ -4,11 +4,21 @@ from collections.abc import Collection, Iterable, Sequence
 from typing import Any
 
 from icon_manager.interfaces.path import Folder
-from icon_manager.rules.base import (AFilterRule, ASingleRule, ISingleRule,
-                                     Operator, RuleAttribute,)
-from icon_manager.rules.generate import (AfterGenerator, BeforeGenerator,
-                                         BeforeOrAfterGenerator, CaseConverter,
-                                         Generator, GeneratorManager,)
+from icon_manager.rules.base import (
+    AAttributeRule,
+    AFolderRule,
+    FolderMatcher,
+    Operator,
+    RuleAttribute,
+)
+from icon_manager.rules.generate import (
+    AfterGenerator,
+    BeforeGenerator,
+    BeforeOrAfterGenerator,
+    CaseConverter,
+    Generator,
+    GeneratorManager,
+)
 
 log = logging.getLogger(__name__)
 
@@ -16,36 +26,7 @@ log = logging.getLogger(__name__)
 # region FOLDER RULES
 
 
-class IRuleValuesFilter(ISingleRule):
-    operator: Operator
-    attribute: RuleAttribute
-    rule_values: Collection[str]
-    is_case_sensitive: bool
-
-    @property
-    def name(self) -> str:
-        ...
-
-    def is_allowed(self, entry: Folder) -> bool:
-        ...
-
-    def is_empty(self) -> bool:
-        ...
-
-    def set_before_or_after(self, values: Iterable[str]) -> None:
-        ...
-
-    def setup_filter_rule(self) -> None:
-        ...
-
-    def prepare_rule_values(self, values: Collection[str]) -> Collection[str]:
-        ...
-
-    def prepare_element_value(self, value: str) -> str:
-        ...
-
-
-class FolderRule(ASingleRule):
+class FolderRule(AAttributeRule):
     def __init__(
         self,
         attribute: RuleAttribute,
@@ -74,21 +55,17 @@ class FolderRule(ASingleRule):
     def before_and_after_generators(self) -> Sequence[Generator]:
         return [BeforeGenerator(), AfterGenerator()]
 
-    def set_before_or_after(self, before_or_after: Iterable[str]) -> None:
-        if not self.add_before_or_after_values:
-            return
-        self.generator.generators = self.get_generators()
-        self.generator.set_generator_values(before_or_after)
+    def setup_rules(self, before_or_after: Iterable[str]) -> None:
+        if self.add_before_or_after_values:
+            self.generator.generators = self.get_generators()
+            self.generator.set_generator_values(before_or_after)
+        self.rule_values = self.prepare_rule_values(self.original_values)
+        self.generated = self._generated_values(self.rule_values)
 
-    def _before_or_after(self, values: Collection[str]) -> Collection[str]:
+    def _generated_values(self, values: Collection[str]) -> Collection[str]:
         if not self.add_before_or_after_values:
             return []
-        include_value = False
-        return self.generator.generates_unique(values, include_value)
-
-    def setup_filter_rule(self) -> None:
-        self.rule_values = self.prepare_rule_values(self.original_values)
-        self.generated = self._before_or_after(self.rule_values)
+        return self.generator.generates_unique(values, include_value=False)
 
     def prepare_rule_values(self, values: Collection[str]) -> Collection[str]:
         return self.generator.converts(values)
@@ -128,8 +105,7 @@ class FolderRule(ASingleRule):
 
 
 class EqualsRule(FolderRule):
-
-    def is_value_allowed(self, _: Folder, value: str, rule_value: str) -> bool:
+    def is_value_allowed(self, entry: Folder, value: str, rule_value: str) -> bool:
         return rule_value == value
 
 
@@ -142,7 +118,7 @@ class ContainsRule(FolderRule):
     def get_generators(self) -> Sequence[Generator]:
         return self.before_and_after_generators()
 
-    def is_value_allowed(self, _: Folder, value: str, rule_value: str) -> bool:
+    def is_value_allowed(self, entry: Folder, value: str, rule_value: str) -> bool:
         return rule_value in value
 
 
@@ -155,7 +131,7 @@ class StartsWithRule(FolderRule):
     def get_generators(self) -> Sequence[Generator]:
         return self.before_and_after_generators()
 
-    def is_value_allowed(self, _: Folder, value: str, rule_value: str) -> bool:
+    def is_value_allowed(self, entry: Folder, value: str, rule_value: str) -> bool:
         return value.startswith(rule_value)
 
 
@@ -163,7 +139,7 @@ class EndsWithRule(FolderRule):
     def get_generators(self) -> Sequence[Generator]:
         return self.before_and_after_generators()
 
-    def is_value_allowed(self, _: Folder, value: str, rule_value: str) -> bool:
+    def is_value_allowed(self, entry: Folder, value: str, rule_value: str) -> bool:
         return value.endswith(rule_value)
 
 
@@ -175,48 +151,27 @@ class StartsOrEndsWithRule(FolderRule):
         return value.startswith(rule_value) or value.endswith(rule_value)
 
 
-class IPathOperationRule(IRuleValuesFilter):
-    operator: Operator
-    attribute: RuleAttribute
-    rule_values: Collection[str]
-    is_case_sensitive: bool
-    max_level: int
-
-    @property
-    def name(self) -> str:
-        ...
-
-    def is_allowed(self, entry: Folder) -> bool:
-        ...
-
-    def is_empty(self) -> bool:
-        ...
-
-    def set_before_or_after(self, values: Iterable[str]) -> None:
-        ...
-
-    def setup_filter_rule(self) -> None:
-        ...
-
-    def prepare_rule_values(self, values: Collection[str]) -> Collection[str]:
-        ...
-
-    def prepare_element_value(self, value: str) -> str:
-        ...
-
-
-class ContainsFileRule(FolderRule, IPathOperationRule):
-
-    def __init__(self, attribute: RuleAttribute, operator: Operator, values: Collection[str],
-                 case_sensitive: bool, before_or_after: bool,
-                 before_or_after_values: Collection[str], level: int) -> None:
-        super().__init__(attribute, operator, values, case_sensitive,
-                         before_or_after, before_or_after_values)
+class ContainsFileRule(FolderRule):
+    def __init__(
+        self,
+        attribute: RuleAttribute,
+        operator: Operator,
+        values: Collection[str],
+        case_sensitive: bool,
+        before_or_after: bool,
+        before_or_after_values: Collection[str],
+        level: int,
+    ) -> None:
+        super().__init__(attribute, operator, values, case_sensitive, before_or_after, before_or_after_values)
         self.max_level = level
         self.replace_values = ["*", "."]
 
     def get_generators(self) -> Sequence[Generator]:
         return []
+
+    def required_depth(self) -> int:
+        """This rule inspects the folder's contents down to ``max_level``."""
+        return self.max_level
 
     def get_rule_value(self, value: str) -> str:
         for replace in self.replace_values:
@@ -230,8 +185,7 @@ class ContainsFileRule(FolderRule, IPathOperationRule):
         return super().prepare_rule_values(values)
 
     def get_extensions_of(self, folder: Folder) -> set[str]:
-        extensions = [file.ext for file in folder.files]
-        return set([ext for ext in extensions if ext is not None])
+        return {file.ext for file in folder.files if file.ext is not None}
 
     def get_extensions(self, entry: Folder, level: int) -> Iterable[str]:
         extensions = self.get_extensions_of(entry)
@@ -242,7 +196,7 @@ class ContainsFileRule(FolderRule, IPathOperationRule):
             extensions.update(self.get_extensions(folder, level))
         return extensions
 
-    def is_value_allowed(self, entry: Folder, _: str, rule_value: str) -> bool:
+    def is_value_allowed(self, entry: Folder, value: str, rule_value: str) -> bool:
         folder = entry
         if self.attribute == RuleAttribute.PARENT_PATH and entry.parent is not None:
             folder = entry.parent
@@ -293,7 +247,7 @@ class ContainsFolderRule(ContainsFileRule):
             folders.update(self.get_folders(folder, level))
         return folders
 
-    def is_value_allowed(self, entry: Folder, _: str, rule_value: str) -> bool:
+    def is_value_allowed(self, entry: Folder, value: str, rule_value: str) -> bool:
         folder = entry
         if self.attribute == RuleAttribute.PARENT_PATH and entry.parent is not None:
             folder = entry.parent
@@ -309,8 +263,8 @@ class NotContainsFolderRule(ContainsFolderRule):
 # endregion
 
 
-class ChainedRule(AFilterRule, ISingleRule):
-    def __init__(self, attribute: RuleAttribute, operator: Operator, rules: Sequence[ISingleRule]) -> None:
+class ChainedRule(AFolderRule):
+    def __init__(self, attribute: RuleAttribute, operator: Operator, rules: Sequence[FolderMatcher]) -> None:
         super().__init__(attribute, operator)
         self.rules = rules
 
@@ -324,10 +278,9 @@ class ChainedRule(AFilterRule, ISingleRule):
             return all(rule.is_allowed(entry) for rule in self.rules)
         return any(rule.is_allowed(entry) for rule in self.rules)
 
-    def set_before_or_after(self, before_or_after: Iterable[str]) -> None:
+    def setup_rules(self, before_or_after: Iterable[str]) -> None:
         for rule in self.rules:
-            rule.set_before_or_after(before_or_after)
+            rule.setup_rules(before_or_after)
 
-    def setup_filter_rule(self) -> None:
-        for rule in self.rules:
-            rule.setup_filter_rule()
+    def required_depth(self) -> int:
+        return max((rule.required_depth() for rule in self.rules), default=0)

@@ -1,19 +1,14 @@
 import logging
 from collections.abc import Iterable, Sequence
 
-from icon_manager.interfaces.managers import (IAttributeRuleController,
-                                              IConfigManager,
-                                              IConfigRuleController)
 from icon_manager.interfaces.path import Folder, JsonFile
-from icon_manager.rules.base import ISingleRule, Operator, RuleAttribute
+from icon_manager.rules.base import FolderAction, FolderMatcher, Operator, RuleAttribute
 
 log = logging.getLogger(__name__)
 
 
-class AttributeRuleHandler(IAttributeRuleController[Folder]):
-
-    def __init__(self, attribute: RuleAttribute, operator: Operator,
-                 rules: Sequence[ISingleRule]) -> None:
+class AttributeRuleHandler:
+    def __init__(self, attribute: RuleAttribute, operator: Operator, rules: Sequence[FolderMatcher]) -> None:
         self.attribute = attribute
         self.operator = operator
         self.rules = rules
@@ -40,8 +35,10 @@ class AttributeRuleHandler(IAttributeRuleController[Folder]):
 
     def setup_rules(self, before_or_after: Iterable[str]) -> None:
         for rule in self.rules:
-            rule.set_before_or_after(before_or_after)
-            rule.setup_filter_rule()
+            rule.setup_rules(before_or_after)
+
+    def required_depth(self) -> int:
+        return max((rule.required_depth() for rule in self.rules), default=0)
 
     def __str__(self) -> str:
         return self.name
@@ -50,41 +47,45 @@ class AttributeRuleHandler(IAttributeRuleController[Folder]):
         return self.__str__()
 
 
-class ConfigRuleController(IConfigRuleController[Folder]):
+class ConfigRuleController:
+    """The rule set of one icon config: an attribute handler per section.
 
-    def __init__(self, controllers: Sequence[AttributeRuleHandler],
-                 operator: Operator) -> None:
+    Typed to AttributeRuleHandler rather than FolderMatcher because it reads
+    each child's ``attribute`` to build its own name.
+    """
+
+    def __init__(self, controllers: Sequence[AttributeRuleHandler], operator: Operator) -> None:
         self.controllers = controllers
         self.operator = operator
 
     @property
     def name(self) -> str:
-        attributes = ', '.join([controller.attribute.name
-                               for controller in self.controllers])
-        return f'Rule Checker [{attributes}]'
+        attributes = ", ".join([checker.attribute.name for checker in self.controllers])
+        return f"Rule Checker [{attributes}]"
 
     def is_empty(self) -> bool:
-        return all(controller.is_empty() for controller in self.controllers)
+        return all(checker.is_empty() for checker in self.controllers)
 
     def clean_empty(self) -> None:
         controllers = []
-        for controller in self.controllers:
-            controller.clean_empty()
-            if controller.is_empty():
+        for checker in self.controllers:
+            checker.clean_empty()
+            if checker.is_empty():
                 continue
-            controllers.append(controller)
+            controllers.append(checker)
         self.controllers = controllers
 
     def is_allowed(self, entry: Folder) -> bool:
         if self.operator == Operator.ALL:
-            return all(controller.is_allowed(entry)
-                       for controller in self.controllers)
-        return any(controller.is_allowed(entry)
-                   for controller in self.controllers)
+            return all(checker.is_allowed(entry) for checker in self.controllers)
+        return any(checker.is_allowed(entry) for checker in self.controllers)
 
     def setup_rules(self, before_or_after: Iterable[str]) -> None:
-        for controller in self.controllers:
-            controller.setup_rules(before_or_after)
+        for checker in self.controllers:
+            checker.setup_rules(before_or_after)
+
+    def required_depth(self) -> int:
+        return max((checker.required_depth() for checker in self.controllers), default=0)
 
     def __str__(self) -> str:
         return self.name
@@ -93,13 +94,11 @@ class ConfigRuleController(IConfigRuleController[Folder]):
         return self.__str__()
 
 
-class RuleManager(IConfigManager[Folder]):
-
-    def __init__(self, config: JsonFile, checker: IConfigRuleController,
-                 weight: int, copy_icon: bool | None) -> None:
+class RuleManager:
+    def __init__(self, config: JsonFile, checker: FolderMatcher, order: int, copy_icon: bool | None) -> None:
         self.config = config
         self.checker = checker
-        self.weight = weight
+        self.order = order
         self.copy_icon = copy_icon
 
     @property
@@ -118,6 +117,9 @@ class RuleManager(IConfigManager[Folder]):
     def setup_rules(self, before_or_after: Iterable[str]) -> None:
         self.checker.setup_rules(before_or_after)
 
+    def required_depth(self) -> int:
+        return self.checker.required_depth()
+
     def __str__(self) -> str:
         name = self.config.name_wo_extension.upper()
         return f'"{name}" Manager'
@@ -126,40 +128,84 @@ class RuleManager(IConfigManager[Folder]):
         return self.__str__()
 
 
-class ExcludeManager(IConfigManager[Folder]):
+class ExcludeRule:
+    """One section of ``excluded_rules.config`` and the action it asks for.
 
-    def __init__(self, checkers: Sequence[IConfigRuleController[Folder]]) -> None:
-        self.checkers = checkers
+    ``action`` is the section's ``"action"`` key: ``skip`` (the default, no
+    icon and nothing below it is looked at) or ``leaf`` (the folder may get
+    an icon, but nothing below it is looked at).
+    """
+
+    def __init__(self, matcher: FolderMatcher, action: FolderAction = FolderAction.SKIP) -> None:
+        self.matcher = matcher
+        self.action = action
 
     @property
     def name(self) -> str:
-        return f"Exclude Manager [{len(self.checkers)}]"
+        return f"{self.matcher.name} [{self.action.value}]"
 
     def is_empty(self) -> bool:
-        return all(checker.is_empty() for checker in self.checkers)
+        return self.matcher.is_empty()
 
     def clean_empty(self) -> None:
-        checkers = []
-        for checker in self.checkers:
-            checker.clean_empty()
-            if checker.is_empty():
-                continue
-            checkers.append(checker)
-        self.checkers = checkers
+        self.matcher.clean_empty()
 
     def is_allowed(self, entry: Folder) -> bool:
-        if self.is_empty():
-            return True
-        return any(manager.is_allowed(entry) for manager in self.checkers)
-
-    def is_excluded(self, entry: Folder) -> bool:
-        if self.is_empty():
-            return False
-        return self.is_allowed(entry)
+        return self.matcher.is_allowed(entry)
 
     def setup_rules(self, before_or_after: Iterable[str]) -> None:
-        for checker in self.checkers:
-            checker.setup_rules(before_or_after)
+        self.matcher.setup_rules(before_or_after)
+
+    def required_depth(self) -> int:
+        return self.matcher.required_depth()
+
+    def __str__(self) -> str:
+        return self.name
+
+    def __repr__(self) -> str:
+        return self.__str__()
+
+
+class ExcludeManager:
+    """The rule sections of ``excluded_rules.config``, in file order."""
+
+    def __init__(self, rules: Sequence[ExcludeRule]) -> None:
+        self.rules = rules
+
+    @property
+    def name(self) -> str:
+        return f"Exclude Manager [{len(self.rules)}]"
+
+    def is_empty(self) -> bool:
+        return all(rule.is_empty() for rule in self.rules)
+
+    def clean_empty(self) -> None:
+        kept = []
+        for rule in self.rules:
+            rule.clean_empty()
+            if rule.is_empty():
+                continue
+            kept.append(rule)
+        self.rules = kept
+
+    def action_for(self, entry: Folder) -> FolderAction | None:
+        """The action of the first section matching ``entry``, else None.
+
+        First match wins, in the order the sections appear in the file, so
+        two sections disagreeing about the same folder is decided by where
+        they are written rather than silently.
+        """
+        for rule in self.rules:
+            if rule.is_allowed(entry):
+                return rule.action
+        return None
+
+    def setup_rules(self, before_or_after: Iterable[str]) -> None:
+        for rule in self.rules:
+            rule.setup_rules(before_or_after)
+
+    def required_depth(self) -> int:
+        return max((rule.required_depth() for rule in self.rules), default=0)
 
     def __str__(self) -> str:
         return self.name

@@ -183,3 +183,6 @@ poetry.toml
 pyrightconfig.json
 
 # End of https://www.toptal.com/developers/gitignore/api/python
+
+# the app config lands here when %APPDATA% is not expanded (any non-Windows run)
+%APPDATA%/

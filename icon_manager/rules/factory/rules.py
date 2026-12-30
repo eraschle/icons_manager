@@ -2,19 +2,9 @@ import logging
 from abc import ABC, abstractmethod
 from collections.abc import Collection, Iterable, Sequence
 from enum import Enum
-from typing import (
-    Any,
-    TypeVar,
-)
+from typing import Any, ClassVar, cast
 
-from icon_manager.interfaces.factory import ContentFactory
-from icon_manager.rules.base import (
-    IFilterRule,
-    ISingleRule,
-    Operator,
-    Rule,
-    RuleAttribute,
-)
+from icon_manager.rules.base import FolderMatcher, Operator, Rule, RuleAttribute
 from icon_manager.rules.mapping import rule_mapping
 from icon_manager.rules.rules import (
     ChainedRule,
@@ -36,29 +26,57 @@ class ConfigKeys(str, Enum):
     RULES = "rules"
     ORDER = "order"
     SEARCH_LEVEL = "level"
+    ACTION = "action"
 
 
 class ConfigValues(str, Enum):
     BEFORE_OR_AFTER = "before_or_after_values"
 
 
-def get_operator_enum(value: str) -> Operator:
-    value = value.lower()
-    for operator in Operator:
-        if operator.value != value:
-            continue
-        return operator
-    return Operator.UNKNOWN
+KNOWN_OPERATORS = (Operator.ANY, Operator.ALL)
+
+
+def get_operator_enum(value: Any) -> Operator:
+    """The operator ``value`` names, rejecting anything else.
+
+    An unknown value used to come back as ``Operator.UNKNOWN``, which makes
+    every rule using it return False - so a typo like ``"operator":
+    "beides"`` produced a rule that looked configured and matched nothing,
+    without a word.
+    """
+    if isinstance(value, Operator):
+        return value
+    if isinstance(value, str):
+        for operator in KNOWN_OPERATORS:
+            if operator.value == value.lower():
+                return operator
+    allowed = ", ".join(sorted(operator.value for operator in KNOWN_OPERATORS))
+    # the same wording --check uses, so one mistake does not read as two
+    raise ValueError(f"{value!r} is not an operator; use one of: {allowed}")
 
 
 def get_operator(rule_config: dict[str, Any], default: Operator = Operator.ANY) -> Operator:
-    value = rule_config.get(ConfigKeys.OPERATOR, default)
-    return get_operator_enum(value)
+    return get_operator_enum(rule_config.get(ConfigKeys.OPERATOR, default))
 
 
 def pop_operator(rule_config: dict[str, Any], default: Operator = Operator.ANY) -> Operator:
-    value = rule_config.pop(ConfigKeys.OPERATOR, default)
-    return get_operator_enum(value)
+    return get_operator_enum(rule_config.pop(ConfigKeys.OPERATOR, default))
+
+
+def get_rule_values(rule_config: dict[str, Any], rule: Rule) -> list[str]:
+    """The values a rule matches against, as a list.
+
+    A bare string is wrapped rather than used as-is: the rule iterates its
+    values, so ``"equals": "docs"`` used to match folders called ``d``,
+    ``o``, ``c`` and ``s`` and never ``docs``. ``--check`` reports it, and
+    here it is read the way it was obviously meant.
+    """
+    values = rule_config.get(rule, [])
+    if isinstance(values, str):
+        return [values]
+    if not isinstance(values, Iterable):
+        raise ValueError(f'"{rule.value}" needs a list of values, got {values!r}')
+    return list(values)
 
 
 RULE_MAPPING = rule_mapping()
@@ -73,27 +91,28 @@ def get_rule_name(rule_config: dict[str, Any]) -> Rule:
     return Rule.UNKNOWN
 
 
-def get_rule_type(rule_config: dict[str, Any]) -> type[IFilterRule] | None:
+def get_rule_type(rule_config: dict[str, Any]) -> type[FolderMatcher] | None:
     rule = get_rule_name(rule_config)
     if rule == Rule.UNKNOWN:
         return None
     return RULE_MAPPING[rule]
 
 
-TRule = TypeVar("TRule", bound=IFilterRule)
+class ARuleBuilder[TRule: FolderMatcher](ABC):
+    """Builds one family of rules from the dicts in a config file.
 
+    ``rule_type`` is the family's base class, used to check that the rule
+    name in the config maps to a rule this builder may produce. It is a
+    class attribute: it used to be pulled out of ``**kwargs`` in __init__
+    and raise AttributeError when missing, which turned a constructor
+    parameter into a runtime surprise.
+    """
 
-class ARuleBuilder(ABC, ContentFactory[dict[str, Any], TRule]):
+    rule_type: ClassVar[type[FolderMatcher]]
+
     @classmethod
     def builder_for_rules(cls) -> Iterable[Rule]:
         return []
-
-    def __init__(self, **kwargs) -> None:
-        super().__init__(**kwargs)
-        rule_type = kwargs.get("rule_type", None)
-        if rule_type is None:
-            raise AttributeError("rule_type is not in kwargs")
-        self.rule_type: type[TRule] = rule_type
 
     def is_builder(self, rule_config: dict[str, Any]) -> bool:
         return any(rule in rule_config.keys() for rule in self.__class__.builder_for_rules())
@@ -106,18 +125,13 @@ class ARuleBuilder(ABC, ContentFactory[dict[str, Any], TRule]):
 
     def get_rule_type(self, rule_config: dict[str, Any]) -> type[TRule]:
         rule_type = get_rule_type(rule_config)
-        if rule_type is None or not issubclass(rule_type, self.rule_type):
-            raise RuntimeError("No Filter rule type found")
+        if rule_type is None:
+            raise RuntimeError(f"No rule type for config {rule_config}")
         if not issubclass(rule_type, self.rule_type):
-            raise RuntimeError(f"Rule is NOT of type {self.rule_type}")
-        return rule_type
-
-    def get_attribute(self, **kwargs) -> RuleAttribute:
-        attribute = kwargs.get(ConfigKeys.ATTRIBUTE, RuleAttribute.UNKNOWN)
-        if attribute == RuleAttribute.UNKNOWN:
-            message = f'Key "{ConfigKeys.ATTRIBUTE}" does NOT exist in Dict'
-            raise ValueError(message)
-        return attribute
+            raise RuntimeError(f"{rule_type.__name__} is not a {self.rule_type.__name__}")
+        # the issubclass check above is what makes this safe; a type checker
+        # cannot narrow a class object to the type parameter from it
+        return cast(type[TRule], rule_type)
 
     def get_case_sensitive(self, rule_config: dict[str, Any]) -> bool:
         return rule_config.pop(ConfigKeys.CASE_SENSITIVE, False)
@@ -127,28 +141,27 @@ class ARuleBuilder(ABC, ContentFactory[dict[str, Any], TRule]):
         return can_build
 
     @abstractmethod
-    def create(self, config: dict[str, Any], **kwargs) -> TRule: ...
+    def create(self, config: dict[str, Any], attribute: RuleAttribute) -> TRule:
+        """Build the rule the config names, for the given folder attribute."""
 
 
-TFolderRule = TypeVar("TFolderRule", bound=FolderRule)
-
-
-class ASingleRuleBuilder(ARuleBuilder[TFolderRule]):
+class AAttributeRuleBuilder[TFolderRule: FolderRule](ARuleBuilder[TFolderRule]):
     def get_before_or_after_values(self, config: dict[str, Any]) -> Collection[str]:
         return config.get(ConfigValues.BEFORE_OR_AFTER, [])
 
     def add_before_or_after(self, config: dict[str, Any]) -> bool:
         return config.get(ConfigKeys.BEFORE_OR_AFTER, False)
 
-    def create(self, config: dict[str, Any], **kwargs) -> TFolderRule:
-        attribute: str = self.get_attribute(**kwargs)
+    def create(self, config: dict[str, Any], attribute: RuleAttribute) -> TFolderRule:
+        if attribute == RuleAttribute.UNKNOWN:
+            raise ValueError(f"Unknown folder attribute for rule config {config}")
         return self.create_rule(attribute, config)
 
     @abstractmethod
     def create_rule(self, attribute: RuleAttribute, config: dict[str, Any]) -> TFolderRule: ...
 
 
-class FolderRuleBuilder(ASingleRuleBuilder[FolderRule]):
+class FolderRuleBuilder(AAttributeRuleBuilder[FolderRule]):
     @classmethod
     def builder_for_rules(cls) -> Iterable[Rule]:
         return [
@@ -161,14 +174,13 @@ class FolderRuleBuilder(ASingleRuleBuilder[FolderRule]):
             Rule.NOT_CONTAINS,
         ]
 
-    def __init__(self, **kwargs) -> None:
-        super().__init__(rule_type=FolderRule, **kwargs)
+    rule_type: ClassVar[type[FolderMatcher]] = FolderRule
 
     def create_rule(self, attribute: RuleAttribute, config: dict[str, Any]) -> FolderRule:
         operator = pop_operator(config)
         case_sensitive = self.get_case_sensitive(config)
         rule = self.get_rule(config)
-        values = config.get(rule, [])
+        values = get_rule_values(config, rule)
         before_or_after = self.add_before_or_after(config)
         before_or_after_values = self.get_before_or_after_values(config)
         rule_type = self.get_rule_type(config)
@@ -182,9 +194,9 @@ class FolderRuleBuilder(ASingleRuleBuilder[FolderRule]):
         )
 
 
-class ContainsFileRuleBuilder(ASingleRuleBuilder[ContainsFileRule]):
+class ContainsFileRuleBuilder(AAttributeRuleBuilder[ContainsFileRule]):
     @classmethod
-    def builder_for_rules(cls) -> Iterable[str]:
+    def builder_for_rules(cls) -> Iterable[Rule]:
         return [
             Rule.CONTAINS_FILE,
             Rule.NOT_CONTAINS_FILE,
@@ -192,18 +204,17 @@ class ContainsFileRuleBuilder(ASingleRuleBuilder[ContainsFileRule]):
             Rule.NOT_CONTAINS_FOLDER,
         ]
 
-    def __init__(self, **kwargs) -> None:
-        super().__init__(rule_type=ContainsFileRule, **kwargs)
+    rule_type: ClassVar[type[FolderMatcher]] = ContainsFileRule
 
-    def create_rule(self, attribute: RuleAttribute, rule_config: dict[str, Any]) -> ContainsFileRule:
-        rule = self.get_rule(rule_config)
-        values = rule_config.get(rule, [])
-        operator = get_operator(rule_config)
-        case_sensitive = self.get_case_sensitive(rule_config)
-        before_or_after = self.add_before_or_after(rule_config)
-        before_or_after_values = self.get_before_or_after_values(rule_config)
-        level = rule_config.pop(ConfigKeys.SEARCH_LEVEL, 1)
-        rule_type = self.get_rule_type(rule_config)
+    def create_rule(self, attribute: RuleAttribute, config: dict[str, Any]) -> ContainsFileRule:
+        rule = self.get_rule(config)
+        values = get_rule_values(config, rule)
+        operator = get_operator(config)
+        case_sensitive = self.get_case_sensitive(config)
+        before_or_after = self.add_before_or_after(config)
+        before_or_after_values = self.get_before_or_after_values(config)
+        level = config.pop(ConfigKeys.SEARCH_LEVEL, 1)
+        rule_type = self.get_rule_type(config)
         return rule_type(
             attribute,
             operator,
@@ -215,13 +226,13 @@ class ContainsFileRuleBuilder(ASingleRuleBuilder[ContainsFileRule]):
         )
 
 
-SINGLE_BUILDER_TYPES: Iterable[type[ASingleRuleBuilder]] = [
+SINGLE_BUILDER_TYPES: Iterable[type[AAttributeRuleBuilder]] = [
     FolderRuleBuilder,
     ContainsFileRuleBuilder,
 ]
 
 
-def get_single_builders() -> Iterable[ASingleRuleBuilder]:
+def get_single_builders() -> Iterable[AAttributeRuleBuilder]:
     builders = []
     for builder_type in SINGLE_BUILDER_TYPES:
         builder = builder_type()
@@ -230,40 +241,40 @@ def get_single_builders() -> Iterable[ASingleRuleBuilder]:
 
 
 def create_single_rule(
-    rules: Iterable[ASingleRuleBuilder], config: dict[str, Any], **kwargs
-) -> ISingleRule:
+    rules: Iterable[AAttributeRuleBuilder], config: dict[str, Any], attribute: RuleAttribute
+) -> FolderMatcher:
     for builder in rules:
         if not builder.can_build(config):
             continue
-        return builder.create(config, **kwargs)
+        return builder.create(config, attribute)
     raise RuntimeError("No single rule could be created")
 
 
 class ChainedRuleBuilder(ARuleBuilder[ChainedRule]):
     @classmethod
-    def builder_for_rules(cls) -> Iterable[str]:
+    def builder_for_rules(cls) -> Iterable[Rule]:
         return [Rule.CHAINED]
 
-    def __init__(self, **kwargs) -> None:
-        super().__init__(rule_type=ChainedRule, **kwargs)
+    rule_type: ClassVar[type[FolderMatcher]] = ChainedRule
+
+    def __init__(self) -> None:
         self.single_builders = get_single_builders()
 
     def get_rule_configs(self, rule_config: dict[str, Any]) -> Collection[dict[str, Any]]:
         rule = self.get_rule(rule_config)
         return rule_config.get(rule, [])
 
-    def get_single_rules(self, rule_config: dict[str, Any], **kwargs) -> Sequence[FolderRule]:
-        rules = []
-        for config in self.get_rule_configs(rule_config):
-            rule = create_single_rule(self.single_builders, config, **kwargs)
-            rules.append(rule)
-        return rules
+    def get_single_rules(self, rule_config: dict[str, Any], attribute: RuleAttribute) -> Sequence[FolderMatcher]:
+        return [
+            create_single_rule(self.single_builders, config, attribute) for config in self.get_rule_configs(rule_config)
+        ]
 
-    def create(self, config: dict[str, Any], **kwargs) -> ChainedRule:
+    def create(self, config: dict[str, Any], attribute: RuleAttribute) -> ChainedRule:
+        if attribute == RuleAttribute.UNKNOWN:
+            raise ValueError(f"Unknown folder attribute for rule config {config}")
         operator = pop_operator(config)
         rule_type = self.get_rule_type(config)
-        rules = self.get_single_rules(config, **kwargs)
-        attribute: str = self.get_attribute(**kwargs)
+        rules = self.get_single_rules(config, attribute)
         return rule_type(attribute, operator, rules)
 
 
