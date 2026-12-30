@@ -1,0 +1,40 @@
+name: CI
+
+# The suite exists so a future change cannot quietly break what works. That
+# only holds if something runs it: 241 tests were green over a package that
+# could not be imported.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        # --extra tui so the terminal interface is tested too; without it
+        # those tests would skip and the job would still be green.
+        run: uv sync --all-groups --extra tui
+
+      - name: Lint
+        run: uv run ruff check icon_manager tests
+
+      - name: Format
+        run: uv run ruff format --check icon_manager tests
+
+      - name: Types
+        run: uv run pyright
+
+      - name: Tests
+        # The committed configurations are validated by the suite itself, so
+        # a broken .config fails here as well.
+        run: uv run pytest -q --cov=icon_manager --cov-report=term-missing

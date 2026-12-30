@@ -1,0 +1,98 @@
+/* Two columns: what you can do on the left, what it would or did do on the
+   right. The tables carry the Plan before a run and the Result after it. */
+
+#body {
+    height: 1fr;
+}
+
+#sidebar {
+    width: 24;
+    border-right: solid $panel;
+}
+
+#operations {
+    height: 1fr;
+    padding: 0 1;
+}
+
+/* The two action buttons stay put below the list: a 1fr spacer inside the
+   scroll pushed them off a short terminal entirely. */
+#actions {
+    height: auto;
+    padding: 1 1 0 1;
+    border-top: solid $panel;
+}
+
+#detail {
+    width: 1fr;
+    padding: 0 1;
+}
+
+.heading {
+    text-style: bold;
+    color: $accent;
+    padding: 1 0 0 0;
+}
+
+.operation {
+    width: 100%;
+    margin-bottom: 1;
+}
+
+.operation.library {
+    border-left: thick $warning;
+}
+
+.operation.content {
+    border-left: thick $success;
+}
+
+#apply, #cancel {
+    width: 100%;
+    margin-bottom: 1;
+}
+
+#problems {
+    height: 8;
+}
+
+#changes {
+    height: 1fr;
+    min-height: 6;
+}
+
+#progress {
+    height: 1;
+    margin: 1 0;
+}
+
+#messages {
+    height: 6;
+    border-top: solid $panel;
+}
+
+AskScreen {
+    align: center middle;
+}
+
+#dialog {
+    width: 72;
+    height: auto;
+    padding: 1 2;
+    border: thick $accent;
+    background: $surface;
+}
+
+#dialog-information {
+    color: $text-muted;
+    padding-bottom: 1;
+}
+
+#dialog-buttons {
+    height: auto;
+    padding-top: 1;
+}
+
+#dialog-buttons Button {
+    margin-right: 1;
+}

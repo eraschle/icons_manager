@@ -1,47 +1,51 @@
 import logging
-from abc import abstractmethod
-from typing import Any, Dict, Generic, Iterable, Optional, Sequence, TypeVar
+from abc import ABC, abstractmethod
 from collections.abc import Iterable, Sequence
+from typing import Any
 
 from icon_manager.data.base import Source
 from icon_manager.data.json_source import JsonSource
-from icon_manager.helpers.resource import excluded_rules_template_file
-from icon_manager.interfaces.factory import ContentFactory, FileFactory
+from icon_manager.helpers.resource import exclude_rules_template_path
 from icon_manager.interfaces.path import ConfigFile, JsonFile
-from icon_manager.rules.base import (IFilterRule, ISingleRule, Operator,
-                                     RuleAttribute)
-from icon_manager.rules.factory.rules import (ConfigKeys, get_builders,
-                                              pop_operator,)
-from icon_manager.rules.manager import (AttributeRuleHandler,
-                                        ConfigRuleController, ExcludeManager,
-                                        RuleManager,)
+from icon_manager.problems import ConfigFileError
+from icon_manager.rules.base import FolderAction, FolderMatcher, Operator, RuleAttribute
+from icon_manager.rules.factory.rules import (
+    ConfigKeys,
+    get_builders,
+    pop_operator,
+)
+from icon_manager.rules.manager import (
+    AttributeRuleHandler,
+    ConfigRuleController,
+    ExcludeManager,
+    ExcludeRule,
+    RuleManager,
+)
+
+DEFAULT_ORDER = 5
+
 log = logging.getLogger(__name__)
 
 
-class AttributeCheckerFactory(ContentFactory[Dict[str, Any], AttributeRuleHandler]):
+class AttributeCheckerFactory:
+    """Builds the rules of one attribute section of a config file."""
 
     def __init__(self) -> None:
-        super().__init__()
         self.builders = get_builders()
 
-    def create_rule(self, rule_config: dict[str, Any], **kwargs) -> IFilterRule:
+    def create_rule(self, rule_config: dict[str, Any], attribute: RuleAttribute) -> FolderMatcher:
         for builder in self.builders:
             if not builder.can_build(rule_config):
                 continue
-            return builder.create(rule_config, **kwargs)
-        raise RuntimeError("No Folder builder could be created")
+            return builder.create(rule_config, attribute)
+        raise RuntimeError(f"No rule builder for config {rule_config}")
 
-    def create_rules(self, config: dict[str, Any], **kwargs) -> Sequence[ISingleRule]:
-        rules = []
-        for config in config.get(ConfigKeys.RULES, []):
-            rule = self.create_rule(config, **kwargs)
-            rules.append(rule)
-        return rules
+    def create_rules(self, config: dict[str, Any], attribute: RuleAttribute) -> Sequence[FolderMatcher]:
+        return [self.create_rule(rule_config, attribute) for rule_config in config.get(ConfigKeys.RULES, [])]
 
-    def create(self, config: Dict[str, Any], **kwargs) -> AttributeRuleHandler:
-        attribute = kwargs.get(ConfigKeys.ATTRIBUTE, RuleAttribute.UNKNOWN)
+    def create(self, config: dict[str, Any], attribute: RuleAttribute) -> AttributeRuleHandler:
         operator = pop_operator(config, Operator.ANY)
-        rules = self.create_rules(config, **kwargs)
+        rules = self.create_rules(config, attribute)
         return AttributeRuleHandler(attribute, operator, rules)
 
 
@@ -55,62 +59,62 @@ def get_rule_attribute(value) -> RuleAttribute:
     return RuleAttribute.UNKNOWN
 
 
-class SourceCheckerBuilder(ContentFactory[Dict[str, Any], ConfigRuleController]):
+class SourceCheckerBuilder:
+    """Builds the whole rule set of one config file section."""
 
-    def __init__(self, source: Source = JsonSource()) -> None:
-        self.source = source
+    def __init__(self) -> None:
         self.factory = AttributeCheckerFactory()
 
-    def get_attribute_checkers(self, config: Dict[str, Any]) -> Sequence[AttributeRuleHandler]:
-        managers = []
-        for attribute, rules_configs in config.items():
-            rule_attr = get_rule_attribute(attribute)
-            manager = self.factory.create(rules_configs, attribute=rule_attr)
-            managers.append(manager)
-        return managers
+    def get_attribute_checkers(self, config: dict[str, Any]) -> Sequence[AttributeRuleHandler]:
+        return [
+            self.factory.create(rules_config, get_rule_attribute(attribute))
+            for attribute, rules_config in config.items()
+        ]
 
-    def create(self, config: Dict[str, Any], **kwargs) -> ConfigRuleController:
+    def create(self, config: dict[str, Any]) -> ConfigRuleController:
         operator = pop_operator(config, Operator.ALL)
-        managers = self.get_attribute_checkers(config)
-        return ConfigRuleController(managers, operator)
+        return ConfigRuleController(self.get_attribute_checkers(config), operator)
 
 
-TModel = TypeVar("TModel", bound=object, covariant=True)
-TContent = TypeVar("TContent", bound=Iterable)
+class AManagerFactory[TModel, TContent: Iterable](ABC):
+    """Reads a rule config file and builds the manager it describes."""
 
-
-class AManagerFactory(FileFactory[JsonFile, TModel], Generic[TModel, TContent]):
-    def __init__(self, source: Source = JsonSource()) -> None:
-        self.source = source
+    def __init__(self, source: Source | None = None) -> None:
+        self.source = source or JsonSource()
         self.builder = SourceCheckerBuilder()
         self._template: dict[str, Any] = {}
 
     def get_config_section(self, config: dict[str, Any]) -> TContent:
         section: TContent | None = config.get(ConfigKeys.CONFIG, None)
         if section is None:
-            message = f'Key "{ConfigKeys.CONFIG}" does NOT'
-            raise ValueError(message)
+            raise ValueError(f'Key "{ConfigKeys.CONFIG.value}" does not exist in the config file')
         return section
 
-    def create(self, file: JsonFile, **kwargs) -> TModel:
-        content = self.source.read(file)
-        config = self.get_config_section(content)
-        return self.create_with_content(config, file=file, **kwargs)
+    def create(self, file: JsonFile) -> TModel:
+        """Read ``file`` and build what it describes.
+
+        Every failure below is re-raised naming the file. Without that the
+        user got messages like ``No rule builder for config {'equal': ['x']}``
+        with no way to tell which of their config files meant it.
+        """
+        try:
+            content = self.source.read(file)
+            return self.create_with_content(self.get_config_section(content), file)
+        except ConfigFileError:
+            raise
+        except (ValueError, LookupError, RuntimeError, TypeError) as ex:
+            raise ConfigFileError(file.path, str(ex)) from ex
 
     @abstractmethod
-    def create_with_content(self, config: TContent, **kwargs) -> TModel:
-        pass
+    def create_with_content(self, config: TContent, file: JsonFile) -> TModel:
+        """Build the manager from the config section of ``file``."""
 
 
 class RuleManagerFactory(AManagerFactory[RuleManager, dict[str, Any]]):
-    def create_with_content(self, config: dict[str, Any], **kwargs) -> RuleManager:
-        file: JsonFile | None = kwargs.get("file", None)
-        if file is None:
-            raise ValueError('"file" is not in kwargs or None')
+    def create_with_content(self, config: dict[str, Any], file: JsonFile) -> RuleManager:
         copy_icon = config.pop(ConfigKeys.COPY_ICON, None)
-        order = config.pop(ConfigKeys.ORDER, 5)
-        manager = self.builder.create(config, **kwargs)
-        return RuleManager(file, manager, order, copy_icon)
+        order = get_order(config)
+        return RuleManager(file, self.builder.create(config), order, copy_icon)
 
     def update(self, config: JsonFile, template_file: JsonFile) -> None:
         content = self.source.read(config)
@@ -125,16 +129,47 @@ class RuleManagerFactory(AManagerFactory[RuleManager, dict[str, Any]]):
         log.info(f"Updated config {config.name_wo_extension}")
 
 
+def get_order(config: dict[str, Any], default: int = DEFAULT_ORDER) -> int:
+    """The icon's priority, which has to be a whole number.
+
+    A string got through before and only surfaced as
+    ``'<' not supported between instances of 'int' and 'str'`` while sorting
+    the library, naming no file.
+    """
+    value = config.pop(ConfigKeys.ORDER, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f'"{ConfigKeys.ORDER.value}" has to be a whole number, got {value!r}')
+    return value
+
+
+def get_folder_action(value: Any, default: FolderAction = FolderAction.SKIP) -> FolderAction:
+    """Read a section's ``"action"`` key, rejecting anything unknown.
+
+    ``search`` is not a valid exclude action: a section that asked for it
+    would say "match this folder and then do what you would have done
+    anyway", which is a typo, not an instruction.
+    """
+    if value is None:
+        return default
+    if not isinstance(value, str):
+        raise ValueError(f"{value!r} is not an action; use one of: skip, leaf")
+    for action in (FolderAction.SKIP, FolderAction.LEAF):
+        if value.lower() == action.value:
+            return action
+    allowed = ", ".join(a.value for a in (FolderAction.SKIP, FolderAction.LEAF))
+    raise ValueError(f"{value!r} is not an action; use one of: {allowed}")
+
+
 class ExcludeManagerFactory(AManagerFactory[ExcludeManager, Iterable[dict[str, Any]]]):
-    def create_with_content(self, config: Iterable[dict[str, Any]], **kwargs) -> ExcludeManager:
-        checkers = []
-        for checker_config in config:
-            checker = self.builder.create(checker_config, **kwargs)
-            checkers.append(checker)
-        return ExcludeManager(checkers)
+    def create_with_content(self, config: Iterable[dict[str, Any]], file: JsonFile) -> ExcludeManager:
+        return ExcludeManager([self.create_rule(section) for section in config])
+
+    def create_rule(self, section: dict[str, Any]) -> ExcludeRule:
+        action = get_folder_action(section.pop(ConfigKeys.ACTION, None))
+        return ExcludeRule(self.builder.create(section), action)
 
     def copy_template(self, config: ConfigFile) -> None:
-        template = excluded_rules_template_file()
+        template = ConfigFile(exclude_rules_template_path())
         template.copy_to(config)
 
     def prepare_template(self, config: ConfigFile) -> None:

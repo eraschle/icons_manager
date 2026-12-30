@@ -1,63 +1,61 @@
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 
 from icon_manager.crawler.options import FilterOptions
 from icon_manager.interfaces.path import File, Folder
-
-EXCLUDED_FOLDERS: Iterable[str] = []
-
-
-def _is_excluded(folder: Folder, options: FilterOptions) -> bool:
-    return options.clean_excluded and folder.parent_name in EXCLUDED_FOLDERS
+from icon_manager.rules.base import FolderAction
 
 
-PROJECT_FOLDERS: Iterable[str] = []
+def _starts_project(entry: Folder, options: FilterOptions) -> bool:
+    """Whether ``entry`` is a code project, i.e. contains a marker folder.
+
+    Asks about ``entry``'s own children. The predicate this replaces looked
+    at ``entry.parent.folders`` - its siblings - so a single ``.venv``
+    anywhere on a level stopped the search for every folder on that level,
+    and a marker folder always matched it first, which is why ``.git`` used
+    to get an icon.
+    """
+    return any(folder.name in options.project_markers for folder in entry.folders)
 
 
-def _is_project(folder: Folder, options: FilterOptions) -> bool:
-    return options.clean_project and folder.name in PROJECT_FOLDERS
+def depth_left_at(entry: Folder, options: FilterOptions, inherited: int | None) -> int | None:
+    """How many levels may still be searched below ``entry``.
+
+    None means "not inside a project, no limit". ``entry`` starts the
+    countdown when it is a project and we are not already inside one.
+    """
+    if inherited is not None:
+        return inherited
+    if _starts_project(entry, options):
+        return options.project_depth
+    return None
 
 
-def _is_exclude_rule(entry: Folder, options: FilterOptions) -> bool:
-    if options.exclude.is_empty():
-        return False
-    return options.exclude.is_excluded(entry)
+def is_skipped_name(name: str, options: FilterOptions) -> bool:
+    """Whether a folder of this name is skipped whatever it contains.
+
+    Answerable from the name alone, which is what lets the crawler decide
+    before it reads the folder at all.
+    """
+    return name in options.skip_names
 
 
-def _is_clean_recursive(entry: Folder, options: FilterOptions) -> bool:
-    if not options.clean_recursive or entry.parent is None:
-        return False
-    return any(folder.name in PROJECT_FOLDERS for folder in entry.parent.folders)
+def action_for(entry: Folder, options: FilterOptions, depth_left: int | None) -> FolderAction:
+    """What should happen to ``entry``, in the order the questions are asked.
 
+    A name in ``skip_names`` wins over everything, then the exclude rules,
+    then the project depth.
 
-def filter_folder(entry: Folder, options: FilterOptions) -> Folder | None:
-    if _is_exclude_rule(entry, options) or _is_clean_recursive(entry, options):
-        entry.mark_children()
-        return entry
-    if _is_excluded(entry, options) or _is_project(entry, options):
-        entry.mark_and_clean()
-        return None
-    filtered = []
-    for folder in entry.folders:
-        cleaned = filter_folder(folder, options)
-        if cleaned is None:
-            folder.mark_and_clean()
-            continue
-        filtered.append(cleaned)
-    entry.folders = filtered
-    return entry
-
-
-def filter_folders(folders: list[Folder], options: FilterOptions) -> list[Folder]:
-    if not options.clean_excluded and not options.clean_project and not options.clean_recursive:
-        return folders
-    filtered = []
-    for folder in folders:
-        cleaned = filter_folder(folder, options)
-        if cleaned is None:
-            folder.mark_and_clean()
-            continue
-        filtered.append(cleaned)
-    return filtered
+    ``entry`` must have its direct children attached, since both the exclude
+    rules and the project detection may ask about them.
+    """
+    if is_skipped_name(entry.name, options):
+        return FolderAction.SKIP
+    rule_action = options.exclude.action_for(entry)
+    if rule_action is not None:
+        return rule_action
+    if depth_left is not None and depth_left <= 0:
+        return FolderAction.LEAF
+    return FolderAction.SEARCH
 
 
 def is_folder_with_name(folder: Folder, names: Sequence[str]) -> bool:
@@ -74,7 +72,7 @@ def folders_by_name(folders: Sequence[Folder], names: Sequence[str]) -> list[Fol
 
 
 def is_file_with_extensions(file: File, extensions: Sequence[str]) -> bool:
-    return file.ext is not None and file.ext in extensions
+    return file.ext is not None and file.ext.lower() in extensions
 
 
 def _files_by_extension(files: list[File], extensions: Sequence[str] | None = None) -> list[File]:

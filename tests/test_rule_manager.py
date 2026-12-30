@@ -2,13 +2,13 @@ from unittest.mock import Mock
 
 import pytest
 
-from icon_manager.interfaces.managers import IRuleChecker
 from icon_manager.interfaces.path import Folder, JsonFile
-from icon_manager.rules.base import ISingleRule, Operator, RuleAttribute
+from icon_manager.rules.base import FolderAction, FolderMatcher, Operator, RuleAttribute
 from icon_manager.rules.manager import (
-    AttributeChecker,
+    AttributeRuleHandler,
+    ConfigRuleController,
     ExcludeManager,
-    RuleChecker,
+    ExcludeRule,
     RuleManager,
 )
 
@@ -16,17 +16,17 @@ from icon_manager.rules.manager import (
 class TestAttributeChecker:
     @pytest.fixture
     def mock_rule(self):
-        rule = Mock(spec=ISingleRule)
+        rule = Mock(spec=FolderMatcher)
         rule.is_empty.return_value = False
         rule.is_allowed.return_value = True
         return rule
 
     @pytest.fixture
     def checker(self, mock_rule):
-        return AttributeChecker(RuleAttribute.PATH, Operator.ANY, [mock_rule])
+        return AttributeRuleHandler(RuleAttribute.PATH, Operator.ANY, [mock_rule])
 
     def test_init_creates_checker_with_params(self, mock_rule):
-        checker = AttributeChecker(RuleAttribute.PATH, Operator.ANY, [mock_rule])
+        checker = AttributeRuleHandler(RuleAttribute.PATH, Operator.ANY, [mock_rule])
 
         assert checker.attribute == RuleAttribute.PATH
         assert checker.operator == Operator.ANY
@@ -36,87 +36,85 @@ class TestAttributeChecker:
         assert checker.name == '"PATH" Checker'
 
     def test_is_empty_returns_true_when_all_rules_empty(self):
-        rule1 = Mock(spec=ISingleRule)
+        rule1 = Mock(spec=FolderMatcher)
         rule1.is_empty.return_value = True
-        rule2 = Mock(spec=ISingleRule)
+        rule2 = Mock(spec=FolderMatcher)
         rule2.is_empty.return_value = True
 
-        checker = AttributeChecker(RuleAttribute.PATH, Operator.ANY, [rule1, rule2])
+        checker = AttributeRuleHandler(RuleAttribute.PATH, Operator.ANY, [rule1, rule2])
 
         assert checker.is_empty() is True
 
     def test_is_empty_returns_false_when_any_rule_not_empty(self):
-        rule1 = Mock(spec=ISingleRule)
+        rule1 = Mock(spec=FolderMatcher)
         rule1.is_empty.return_value = True
-        rule2 = Mock(spec=ISingleRule)
+        rule2 = Mock(spec=FolderMatcher)
         rule2.is_empty.return_value = False
 
-        checker = AttributeChecker(RuleAttribute.PATH, Operator.ANY, [rule1, rule2])
+        checker = AttributeRuleHandler(RuleAttribute.PATH, Operator.ANY, [rule1, rule2])
 
         assert checker.is_empty() is False
 
     def test_clean_empty_removes_empty_rules(self):
-        rule1 = Mock(spec=ISingleRule)
+        rule1 = Mock(spec=FolderMatcher)
         rule1.is_empty.return_value = True
-        rule2 = Mock(spec=ISingleRule)
+        rule2 = Mock(spec=FolderMatcher)
         rule2.is_empty.return_value = False
 
-        checker = AttributeChecker(RuleAttribute.PATH, Operator.ANY, [rule1, rule2])
+        checker = AttributeRuleHandler(RuleAttribute.PATH, Operator.ANY, [rule1, rule2])
         checker.clean_empty()
 
         assert checker.rules == [rule2]
 
     def test_is_allowed_with_all_operator_returns_true_when_all_rules_allow(self):
-        rule1 = Mock(spec=ISingleRule)
+        rule1 = Mock(spec=FolderMatcher)
         rule1.is_allowed.return_value = True
-        rule2 = Mock(spec=ISingleRule)
+        rule2 = Mock(spec=FolderMatcher)
         rule2.is_allowed.return_value = True
 
-        checker = AttributeChecker(RuleAttribute.PATH, Operator.ALL, [rule1, rule2])
+        checker = AttributeRuleHandler(RuleAttribute.PATH, Operator.ALL, [rule1, rule2])
         folder = Mock(spec=Folder)
 
         assert checker.is_allowed(folder) is True
 
     def test_is_allowed_with_all_operator_returns_false_when_any_rule_denies(self):
-        rule1 = Mock(spec=ISingleRule)
+        rule1 = Mock(spec=FolderMatcher)
         rule1.is_allowed.return_value = True
-        rule2 = Mock(spec=ISingleRule)
+        rule2 = Mock(spec=FolderMatcher)
         rule2.is_allowed.return_value = False
 
-        checker = AttributeChecker(RuleAttribute.PATH, Operator.ALL, [rule1, rule2])
+        checker = AttributeRuleHandler(RuleAttribute.PATH, Operator.ALL, [rule1, rule2])
         folder = Mock(spec=Folder)
 
         assert checker.is_allowed(folder) is False
 
     def test_is_allowed_with_any_operator_returns_true_when_any_rule_allows(self):
-        rule1 = Mock(spec=ISingleRule)
+        rule1 = Mock(spec=FolderMatcher)
         rule1.is_allowed.return_value = False
-        rule2 = Mock(spec=ISingleRule)
+        rule2 = Mock(spec=FolderMatcher)
         rule2.is_allowed.return_value = True
 
-        checker = AttributeChecker(RuleAttribute.PATH, Operator.ANY, [rule1, rule2])
+        checker = AttributeRuleHandler(RuleAttribute.PATH, Operator.ANY, [rule1, rule2])
         folder = Mock(spec=Folder)
 
         assert checker.is_allowed(folder) is True
 
     def test_setup_rules_calls_setup_on_all_rules(self, checker):
-        rule1 = Mock(spec=ISingleRule)
-        rule2 = Mock(spec=ISingleRule)
+        rule1 = Mock(spec=FolderMatcher)
+        rule2 = Mock(spec=FolderMatcher)
         checker.rules = [rule1, rule2]
 
         before_or_after = ["before", "after"]
         checker.setup_rules(before_or_after)
 
-        rule1.set_before_or_after.assert_called_once_with(before_or_after)
-        rule1.setup_filter_rule.assert_called_once()
-        rule2.set_before_or_after.assert_called_once_with(before_or_after)
-        rule2.setup_filter_rule.assert_called_once()
+        rule1.setup_rules.assert_called_once_with(before_or_after)
+        rule2.setup_rules.assert_called_once_with(before_or_after)
 
 
 class TestRuleChecker:
     @pytest.fixture
     def mock_attribute_checker(self):
-        checker = Mock(spec=AttributeChecker)
+        checker = Mock(spec=AttributeRuleHandler)
         checker.attribute = RuleAttribute.PATH
         checker.is_empty.return_value = False
         checker.is_allowed.return_value = True
@@ -124,55 +122,55 @@ class TestRuleChecker:
 
     @pytest.fixture
     def rule_checker(self, mock_attribute_checker):
-        return RuleChecker([mock_attribute_checker], Operator.ANY)
+        return ConfigRuleController([mock_attribute_checker], Operator.ANY)
 
     def test_init_creates_checker_with_params(self, mock_attribute_checker):
-        checker = RuleChecker([mock_attribute_checker], Operator.ANY)
+        checker = ConfigRuleController([mock_attribute_checker], Operator.ANY)
 
-        assert checker.checkers == [mock_attribute_checker]
+        assert checker.controllers == [mock_attribute_checker]
         assert checker.operator == Operator.ANY
 
     def test_name_returns_formatted_checker_names(self, mock_attribute_checker):
-        checker = RuleChecker([mock_attribute_checker], Operator.ANY)
+        checker = ConfigRuleController([mock_attribute_checker], Operator.ANY)
 
         assert checker.name == "Rule Checker [PATH]"
 
     def test_is_empty_returns_true_when_all_checkers_empty(self):
-        checker1 = Mock(spec=AttributeChecker)
+        checker1 = Mock(spec=AttributeRuleHandler)
         checker1.is_empty.return_value = True
-        checker2 = Mock(spec=AttributeChecker)
+        checker2 = Mock(spec=AttributeRuleHandler)
         checker2.is_empty.return_value = True
 
-        rule_checker = RuleChecker([checker1, checker2], Operator.ANY)
+        rule_checker = ConfigRuleController([checker1, checker2], Operator.ANY)
 
         assert rule_checker.is_empty() is True
 
     def test_clean_empty_removes_empty_checkers(self):
-        checker1 = Mock(spec=AttributeChecker)
+        checker1 = Mock(spec=AttributeRuleHandler)
         checker1.is_empty.return_value = True
-        checker2 = Mock(spec=AttributeChecker)
+        checker2 = Mock(spec=AttributeRuleHandler)
         checker2.is_empty.return_value = False
 
-        rule_checker = RuleChecker([checker1, checker2], Operator.ANY)
+        rule_checker = ConfigRuleController([checker1, checker2], Operator.ANY)
         rule_checker.clean_empty()
 
-        assert rule_checker.checkers == [checker2]
+        assert rule_checker.controllers == [checker2]
 
     def test_is_allowed_with_all_operator_returns_true_when_all_checkers_allow(self):
-        checker1 = Mock(spec=AttributeChecker)
+        checker1 = Mock(spec=AttributeRuleHandler)
         checker1.is_allowed.return_value = True
-        checker2 = Mock(spec=AttributeChecker)
+        checker2 = Mock(spec=AttributeRuleHandler)
         checker2.is_allowed.return_value = True
 
-        rule_checker = RuleChecker([checker1, checker2], Operator.ALL)
+        rule_checker = ConfigRuleController([checker1, checker2], Operator.ALL)
         folder = Mock(spec=Folder)
 
         assert rule_checker.is_allowed(folder) is True
 
     def test_setup_rules_calls_setup_on_all_checkers(self, rule_checker):
-        checker1 = Mock(spec=AttributeChecker)
-        checker2 = Mock(spec=AttributeChecker)
-        rule_checker.checkers = [checker1, checker2]
+        checker1 = Mock(spec=AttributeRuleHandler)
+        checker2 = Mock(spec=AttributeRuleHandler)
+        rule_checker.controllers = [checker1, checker2]
 
         before_or_after = ["before", "after"]
         rule_checker.setup_rules(before_or_after)
@@ -190,7 +188,7 @@ class TestRuleManager:
 
     @pytest.fixture
     def mock_rule_checker(self):
-        checker = Mock(spec=RuleChecker)
+        checker = Mock(spec=ConfigRuleController)
         checker.is_empty.return_value = False
         checker.is_allowed.return_value = True
         return checker
@@ -204,7 +202,7 @@ class TestRuleManager:
 
         assert manager.config == mock_json_file
         assert manager.checker == mock_rule_checker
-        assert manager.weight == 10
+        assert manager.order == 10
         assert manager.copy_icon is True
 
     def test_name_returns_config_name(self, rule_manager):
@@ -237,93 +235,71 @@ class TestRuleManager:
 
 
 class TestExcludeManager:
-    @pytest.fixture
-    def mock_rule_checker(self):
-        checker = Mock(spec=IRuleChecker)
-        checker.is_empty.return_value = False
-        checker.is_valid.return_value = True
-        checker.is_allowed.return_value = True
-        return checker
+    """First matching section wins, and each carries its own action."""
 
-    @pytest.fixture
-    def exclude_manager(self, mock_rule_checker):
-        return ExcludeManager([mock_rule_checker])
+    @staticmethod
+    def matcher(matches: bool = False, empty: bool = False) -> Mock:
+        mock = Mock(spec=FolderMatcher)
+        mock.is_empty.return_value = empty
+        mock.is_allowed.return_value = matches
+        return mock
 
-    def test_init_creates_manager_with_checkers(self, mock_rule_checker):
-        manager = ExcludeManager([mock_rule_checker])
+    @classmethod
+    def rule(cls, matches: bool, action: FolderAction = FolderAction.SKIP) -> ExcludeRule:
+        return ExcludeRule(cls.matcher(matches=matches), action)
 
-        assert manager.checkers == [mock_rule_checker]
+    def test_no_section_matching_means_no_action(self):
+        manager = ExcludeManager([self.rule(matches=False)])
 
-    def test_is_empty_returns_true_when_all_checkers_empty(self):
-        checker1 = Mock(spec=IRuleChecker)
-        checker1.is_empty.return_value = True
-        checker2 = Mock(spec=IRuleChecker)
-        checker2.is_empty.return_value = True
+        assert manager.action_for(Mock(spec=Folder)) is None
 
-        manager = ExcludeManager([checker1, checker2])
+    def test_an_empty_manager_has_no_action(self):
+        assert ExcludeManager([]).action_for(Mock(spec=Folder)) is None
 
-        assert manager.is_empty() is True
+    def test_the_matching_section_decides_the_action(self):
+        manager = ExcludeManager([self.rule(matches=True, action=FolderAction.LEAF)])
 
-    def test_is_valid_returns_true_when_all_checkers_valid(self):
-        checker1 = Mock(spec=IRuleChecker)
-        checker1.is_valid.return_value = True
-        checker2 = Mock(spec=IRuleChecker)
-        checker2.is_valid.return_value = True
+        assert manager.action_for(Mock(spec=Folder)) is FolderAction.LEAF
 
-        manager = ExcludeManager([checker1, checker2])
+    def test_the_first_matching_section_wins(self):
+        manager = ExcludeManager(
+            [
+                self.rule(matches=False, action=FolderAction.LEAF),
+                self.rule(matches=True, action=FolderAction.SKIP),
+                self.rule(matches=True, action=FolderAction.LEAF),
+            ]
+        )
 
-        assert manager.is_valid() is True
+        assert manager.action_for(Mock(spec=Folder)) is FolderAction.SKIP
 
-    def test_clean_empty_removes_empty_checkers(self):
-        checker1 = Mock(spec=IRuleChecker)
-        checker1.is_empty.return_value = True
-        checker2 = Mock(spec=IRuleChecker)
-        checker2.is_empty.return_value = False
+    def test_skip_is_the_default_action(self):
+        matcher = Mock(spec=FolderMatcher)
+        matcher.is_allowed.return_value = True
 
-        manager = ExcludeManager([checker1, checker2])
+        assert ExcludeRule(matcher).action is FolderAction.SKIP
+
+    def test_is_empty_when_every_section_is_empty(self):
+        rules = [ExcludeRule(self.matcher(empty=True)), ExcludeRule(self.matcher(empty=True))]
+
+        assert ExcludeManager(rules).is_empty() is True
+
+    def test_clean_empty_drops_the_empty_sections(self):
+        empty = ExcludeRule(self.matcher(empty=True))
+        kept = ExcludeRule(self.matcher())
+
+        manager = ExcludeManager([empty, kept])
         manager.clean_empty()
 
-        assert manager.checkers == [checker2]
+        assert manager.rules == [kept]
 
-    def test_is_allowed_returns_true_when_empty(self):
-        manager = ExcludeManager([])
-        folder = Mock(spec=Folder)
+    def test_setup_rules_reaches_every_section(self):
+        first, second = self.matcher(), self.matcher()
+        manager = ExcludeManager([ExcludeRule(first), ExcludeRule(second)])
 
-        assert manager.is_allowed(folder) is True
+        manager.setup_rules(["_", "-"])
 
-    def test_is_allowed_returns_true_when_any_checker_allows(self):
-        checker1 = Mock(spec=IRuleChecker)
-        checker1.is_allowed.return_value = False
-        checker2 = Mock(spec=IRuleChecker)
-        checker2.is_allowed.return_value = True
+        first.setup_rules.assert_called_once_with(["_", "-"])
+        second.setup_rules.assert_called_once_with(["_", "-"])
 
-        manager = ExcludeManager([checker1, checker2])
-        folder = Mock(spec=Folder)
-
-        assert manager.is_allowed(folder) is True
-
-    def test_is_excluded_returns_false_when_empty(self):
-        manager = ExcludeManager([])
-        folder = Mock(spec=Folder)
-
-        assert manager.is_excluded(folder) is False
-
-    def test_is_excluded_returns_same_as_is_allowed(self, exclude_manager):
-        folder = Mock(spec=Folder)
-        exclude_manager.checkers[0].is_allowed.return_value = True
-
-        assert exclude_manager.is_excluded(folder) is True
-
-    def test_setup_rules_calls_setup_on_all_checkers(self, exclude_manager):
-        checker1 = Mock(spec=IRuleChecker)
-        checker2 = Mock(spec=IRuleChecker)
-        exclude_manager.checkers = [checker1, checker2]
-
-        before_or_after = ["before", "after"]
-        exclude_manager.setup_rules(before_or_after)
-
-        checker1.setup_rules.assert_called_once_with(before_or_after)
-        checker2.setup_rules.assert_called_once_with(before_or_after)
-
-    def test_str_returns_formatted_count(self, exclude_manager):
-        assert str(exclude_manager) == "Exclude Manager [1]"
+    def test_str_reports_the_section_count(self):
+        assert str(ExcludeManager([self.rule(matches=False)])) == "Exclude Manager [1]"

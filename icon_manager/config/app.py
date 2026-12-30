@@ -3,29 +3,33 @@ import logging
 import os
 from collections.abc import Collection, Iterable, Sequence
 from enum import Enum
-from typing import Any, Collection, Dict, Iterable, List, Optional, Sequence
+from typing import Any
 
 from icon_manager.config.base import Config
 from icon_manager.config.user import UserConfig, UserConfigFactory
 from icon_manager.data.json_source import JsonSource
 from icon_manager.helpers.environment import get_converted_env_path
-from icon_manager.helpers.path import get_files
-from icon_manager.helpers.resource import app_config_template_file
-from icon_manager.helpers.user_inputs import (
-    ask_user,
-    ask_user_for_path,
-    ask_user_yes_no_question,
-)
-from icon_manager.interfaces.factory import FileFactory
-from icon_manager.interfaces.path import ConfigFile, JsonFile
+from icon_manager.helpers.resource import app_config_template_path
+from icon_manager.interfaces.path import ConfigFile, JsonFile, get_files
+from icon_manager.interfaces.prompt import ConsolePrompt, UserPrompt
 from icon_manager.rules.factory.manager import ExcludeManagerFactory
 from icon_manager.rules.manager import ExcludeManager
 
 log = logging.getLogger(__name__)
 
 
-def get_paths(path: str, names: Iterable[str]) -> List[str]:
+def get_paths(path: str, names: Iterable[str]) -> list[str]:
     return [os.path.join(path, name) for name in names]
+
+
+def default_config_folder() -> str:
+    """``%APPDATA%/Icon-Manager``, or the equivalent where there is no APPDATA.
+
+    Outside Windows the unresolved variable used to be taken literally, which
+    created a folder called ``%APPDATA%`` in the current directory.
+    """
+    base = os.getenv("APPDATA") or os.getenv("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "Icon-Manager")
 
 
 class AppConfig(Config):
@@ -54,19 +58,18 @@ class AppConfigs(str, Enum):
     BEFORE_OR_AFTER = "before_or_after"
 
 
-class AppConfigFactory(FileFactory[ConfigFile, AppConfig]):
+class AppConfigFactory:
     APP_CONFIG_NAME = "app_config.config"
     EXCLUDE_NAME = "excluded_rules.config"
 
     @classmethod
-    def app_config_path(cls, folder_path: str = "%APPDATA%/Icon-Manager") -> str:
-        folder_path = get_converted_env_path(folder_path)
-        if not os.path.isdir(folder_path):
-            os.makedirs(folder_path)
+    def app_config_path(cls, folder_path: str | None = None) -> str:
+        """Where the application configuration is, whether it exists or not."""
+        folder_path = default_config_folder() if folder_path is None else get_converted_env_path(folder_path)
         return os.path.join(folder_path, cls.APP_CONFIG_NAME)
 
     @classmethod
-    def app_config_file(cls, folder_path: str = "%APPDATA%/Icon-Manager") -> ConfigFile:
+    def app_config_file(cls, folder_path: str | None = None) -> ConfigFile:
         file_path = cls.app_config_path(folder_path)
         config_file = ConfigFile(file_path)
         return config_file
@@ -89,10 +92,26 @@ class AppConfigFactory(FileFactory[ConfigFile, AppConfig]):
             return None
         return os.path.join(folder_path, names[0])
 
-    def __init__(self, source: JsonSource, factory: ExcludeManagerFactory) -> None:
+    def __init__(
+        self,
+        source: JsonSource,
+        factory: ExcludeManagerFactory,
+        prompt: UserPrompt | None = None,
+    ) -> None:
+        """
+        Parameters
+        ----------
+        prompt
+            Answers the questions an incomplete configuration raises. The
+            command line passes a ConsolePrompt, ``--check`` a NoPrompt, a
+            test a ScriptedPrompt, and a later interface its dialogs. These
+            questions used to be ``input()`` calls right here, so reading a
+            configuration file was something only a terminal could do.
+        """
         self.source = source
         self.user_factory = UserConfigFactory(source)
         self.excluded_factory = factory
+        self.prompt = prompt if prompt is not None else ConsolePrompt()
 
     def _get_user_config_paths(self, config_folder: str) -> Collection[str]:
         return self.__class__.get_user_config_paths(config_folder)
@@ -112,29 +131,37 @@ class AppConfigFactory(FileFactory[ConfigFile, AppConfig]):
 
     def ask_user_for_config_path(self, information: str | None) -> str:
         message = "Please enter path for all user configurations: "
-        config_path = ask_user_for_path(message, information)
+        config_path = self.prompt.ask_for_folder(message, information)
         return get_converted_env_path(config_path)
 
     def ask_user_for_config_file_name(self) -> str:
         message = "Enter new user configuration file name (/wo extension) "
-        file_name = ask_user(message)
+        file_name = self.prompt.ask_for_name(message)
         if len(file_name) == 0:
             return self.ask_user_for_config_file_name()
         return file_name
 
-    def ask_user_if_not_any_config_file_exist(self, folder_path: str) -> None:
+    def ask_user_if_not_any_config_file_exist(self, folder_path: str) -> str:
+        """Offer to look elsewhere, and return the folder to use.
+
+        It returned None and reassigned its parameter, so a user who said
+        yes and typed a new path got the *old* one written back to the
+        application configuration and then "No valid user configuration
+        exists" - the new path was used only to decide where to put a
+        template. Untestable before the questions became a protocol.
+        """
         message = f'Not any config file exists in\n"{folder_path}":\nChange path y / n: '
-        change_folder = ask_user_yes_no_question(message)
-        if change_folder:
+        if self.prompt.confirm(message):
             folder_path = self.ask_user_for_config_path(information=None)
         if not self.does_user_configs_exists(folder_path):
             self.create_user_template_config(folder_path)
         if not self.does_excluded_rules_template_exists(folder_path):
             self.create_excluded_rules_template(folder_path)
+        return folder_path
 
     def create_user_template_config(self, folder_path: str) -> None:
         file_name = self.ask_user_for_config_file_name()
-        file_path = os.path.join(folder_path, file_name)
+        file_path = os.path.join(folder_path, f"{file_name}{ConfigFile.extension()}")
         user_config = ConfigFile(file_path)
         self.user_factory.create_template(user_config)
 
@@ -170,11 +197,12 @@ class AppConfigFactory(FileFactory[ConfigFile, AppConfig]):
             return ExcludeManager([])
         return self.excluded_factory.create(JsonFile(config_path))
 
-    def create(self, file: ConfigFile, **kwargs) -> AppConfig:
+    def create(self, file: ConfigFile) -> AppConfig:
         if not file.exists():
-            template_file = app_config_template_file()
+            os.makedirs(file.parent_path, exist_ok=True)
+            template_file = ConfigFile(app_config_template_path())
             template_file.copy_to(file)
-        content = self.source.read(file, **kwargs)
+        content = self.source.read(file)
         config_folder_path = content.get(AppConfigs.USER_CONFIGS, "")
         if self.is_user_config_path_empty(config_folder_path):
             information = "No path for the user configuration exists"
@@ -183,7 +211,7 @@ class AppConfigFactory(FileFactory[ConfigFile, AppConfig]):
             information = f'The saved path does NOT exists\n"{config_folder_path}"'
             config_folder_path = self.ask_user_for_config_path(information)
         if not self.does_user_configs_exists(config_folder_path):
-            self.ask_user_if_not_any_config_file_exist(config_folder_path)
+            config_folder_path = self.ask_user_if_not_any_config_file_exist(config_folder_path)
         content[AppConfigs.USER_CONFIGS] = config_folder_path
         self.source.write(file, content)
         user_configs = self.create_user_configs(content)
