@@ -31,9 +31,8 @@ class CrawlerBuilder(ABC, Builder[Node, TModel]):
             if entry.excluded:
                 continue
             model = self.build_model(entry, **kwargs)
-            if model is None:
-                continue
-            models.append(model)
+            if model is not None:
+                models.append(model)
             if isinstance(entry, Folder):
                 models.extend(self.build_models(entry.files))
                 models.extend(self.build_models(entry.folders))

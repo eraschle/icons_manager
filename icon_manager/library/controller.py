@@ -182,8 +182,8 @@ class IconLibraryController(IConfigHandler, ISettingsHandler):
         JsonFile.extension(with_point=False),
     ]
 
-    def __init__(self, user_config: UserConfig, builder: IconSettingBuilder = IconSettingBuilder()) -> None:
-        self.builder = builder
+    def __init__(self, user_config: UserConfig, builder: IconSettingBuilder | None = None) -> None:
+        self.builder = builder or IconSettingBuilder()
         self.user_config = user_config
         self.library_icons: Iterable[LibraryIconFile] = []
         self._settings: list[IconSetting] = []

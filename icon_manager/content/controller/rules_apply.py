@@ -65,10 +65,10 @@ class RulesApplyController:
     def __init__(
         self,
         user_config: UserConfig,
-        builder: FolderCrawlerBuilder = RulesApplyBuilder(),
+        builder: FolderCrawlerBuilder | None = None,
     ) -> None:
         self.user_config = user_config
-        self.builder = builder
+        self.builder = builder or RulesApplyBuilder()
         self.folders: list[MatchedRuleFolder] = []
 
     @execution(message="Crawle and filter result")

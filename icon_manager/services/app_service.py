@@ -1,7 +1,7 @@
 import logging
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
-from typing import List, Sequence
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from icon_manager.config.app import AppConfig
 from icon_manager.config.user import UserConfig
@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 
 def thread_count(services: Sequence[IConfigService]) -> int:
-    return len(services) + (os.cpu_count() or 5) - 2
+    return max(len(services) + (os.cpu_count() or 5) - 2, 1)
 
 
 class IconsAppService(IServiceProtocol):
@@ -44,6 +44,16 @@ class IconsAppService(IServiceProtocol):
         for user_config in self.config.user_configs:
             controller = self._create_service(user_config)
             self.services.append(controller)
+
+    def _run_parallel(self, name: str, operation: Callable[[IConfigService], None]) -> None:
+        with ThreadPoolExecutor(thread_name_prefix=name,
+                                max_workers=thread_count(self.services)) as executor:
+            task = {executor.submit(operation, service): service for service in self.services}
+            for future in as_completed(task):
+                try:
+                    future.result()
+                except Exception:
+                    log.exception("%s failed for %s", name, task[future].user_config.name)
 
     def create_settings(self):
         for service in self.services:
@@ -76,30 +86,14 @@ class IconsAppService(IServiceProtocol):
             service.find_and_apply()
 
     def async_find_and_apply_matches(self):
-        with ThreadPoolExecutor(thread_name_prefix='find_and_apply_matches',
-                                max_workers=thread_count(self.services)) as executor:
-            task = {executor.submit(service.find_and_apply): service for service in self.services}
-            for future in as_completed(task):
-                user_service = task[future]
-                try:
-                    future.result()
-                except Exception as exc:
-                    log.error("%r Exception: %s" % (user_service.user_config, exc))
+        self._run_parallel('find_and_apply_matches', lambda service: service.find_and_apply())
 
     def find_existing_content(self):
         for service in self.services:
             service.find_existing()
 
     def async_find_existing_content(self):
-        with ThreadPoolExecutor(thread_name_prefix='find_existing_content',
-                                max_workers=thread_count(self.services)) as executor:
-            task = {executor.submit(service.find_existing): service for service in self.services}
-            for future in as_completed(task):
-                user_service = task[future]
-                try:
-                    future.result()
-                except Exception as exc:
-                    log.error("%r Exception: %s" % (user_service.user_config, exc))
+        self._run_parallel('find_existing_content', lambda service: service.find_existing())
 
     def re_apply_matched_icons(self):
         for service in self.services:
@@ -110,12 +104,4 @@ class IconsAppService(IServiceProtocol):
             config_service.delete_setting()
 
     def async_delete_icon_settings(self):
-        with ThreadPoolExecutor(thread_name_prefix='delete_icon_settings',
-                                max_workers=thread_count(self.services)) as executor:
-            task = {executor.submit(service.delete_setting): service for service in self.services}
-            for future in as_completed(task):
-                user_service = task[future]
-                try:
-                    future.result()
-                except Exception as exc:
-                    log.error("%r Exception: %s" % (user_service.user_config, exc))
+        self._run_parallel('delete_icon_settings', lambda service: service.delete_setting())

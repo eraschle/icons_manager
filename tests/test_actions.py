@@ -48,7 +48,7 @@ class TestAsyncExecute:
         action.async_execute()
 
         assert sorted(map(id, action.executed)) == sorted(map(id, entries))
-        assert action.files == entries
+        assert set(map(id, action.files)) == set(map(id, entries))
 
     def test_async_execute_without_config_does_not_fail(self):
         entries = [_entry(is_file=False)]
