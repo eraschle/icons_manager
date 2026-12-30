@@ -8,6 +8,18 @@ Windows only: the icon is applied by writing `desktop.ini` and marking files
 with `attrib`. Everything except those `attrib` calls runs anywhere, which is
 what makes the test suite portable.
 
+## Installation
+
+```bash
+git clone https://github.com/eraschle/icons_manager
+cd icons_manager
+uv sync --extra tui          # without --extra tui: the command line only
+uv run icon-manager --tui    # or: uv run python -m icon_manager --tui
+```
+
+`icon-manager` and `python -m icon_manager` are the same program. To have the
+command everywhere: `uv tool install '.[tui]'`.
+
 ## Usage
 
 ```bash
@@ -62,8 +74,8 @@ Short forms: `-l`, `-c`, `-a` (create), `-r` (re-create), `-u`, `-d`,
 ### The terminal interface
 
 ```bash
-pip install 'icons-manager[tui]'   # textual, needed only for this
-python -m icon_manager --tui       # or: python -m icon_manager.tui
+uv sync --extra tui            # textual, needed only for this
+uv run icon-manager --tui      # or: python -m icon_manager.tui
 ```
 
 ```
@@ -81,12 +93,17 @@ python -m icon_manager --tui       # or: python -m icon_manager.tui
  │ Run previewed   │   │ ████████████░░░░░░░░
  │ Cancel          │   │ Ready — holdrio.config
                        │ Apply icons would make 7 change(s) — nothing written yet
- q Quit  r Reload config  c Cancel run
+ q Quit  x Run previewed  r Reload config  c Cancel run
 ```
 
 Pressing an operation **previews** it; `Run previewed` carries that same
 operation out. Nothing is written until the second press, which is the whole
 reason the preview exists.
+
+By keyboard: Tab to an operation, Enter to preview it, `x` to run it. Enter
+twice only previews twice. Every preview reads the icon library again, so an
+edited rule counts at once; `r` is needed only after changing a user config.
+Leaving with `q` during a run stops it after the folder in progress.
 
 The interface is an adapter, not a second implementation. It reaches the
 application through six things and nothing else:
@@ -125,10 +142,18 @@ app_config.config ──> user config(s) ──> search folders
 A `desktop.ini` written here always contains `IconManager=1`. That marker is
 the safety mechanism: the tool refuses to overwrite or delete a `desktop.ini`
 without it, so files written by Windows or other programs are left alone.
+Icon files are deleted only from `__icon__` folders, never by name elsewhere:
+the library itself may lie inside a search folder.
+
+The file is written as ASCII, or as UTF-16 with a byte order mark when the
+icon path needs it (an umlaut, for example); Windows would read UTF-8 as the
+ANSI code page. Links and junctions are not followed, and a folder that can
+not be read is skipped with a warning.
 
 ## Configuration
 
-Config files live in one folder, by default `%APPDATA%/Icon-Manager`, and are
+Config files live in one folder, by default `%APPDATA%/Icon-Manager` (without
+`APPDATA`: `$XDG_CONFIG_HOME/Icon-Manager` or `~/.config/Icon-Manager`), and are
 created from templates in `icon_manager/resources/` on first run.
 
 ### `app_config.config`
@@ -373,8 +398,8 @@ before, which made one user config's rules apply to another's folders.
 
 ```bash
 uv sync --all-groups --extra tui   # --extra tui, or the interface tests skip
-uv run pytest                      # 370 tests
-uv run pytest --cov=icon_manager   # ~91% coverage
+uv run pytest
+uv run pytest --cov=icon_manager
 uv run ruff check icon_manager tests
 uv run ruff format icon_manager tests
 uv run pyright
