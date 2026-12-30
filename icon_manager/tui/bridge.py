@@ -16,6 +16,7 @@ widgets and waits for it.
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from math import inf
 from time import monotonic
 
 from icon_manager.interfaces.progress import CancelToken, CountingProgress
@@ -56,7 +57,7 @@ class TuiProgress(CountingProgress):
         super().__init__()
         self.to_app = to_app
         self.interval = interval
-        self._reported_at = 0.0
+        self._reported_at = -inf
 
     def start(self, operation: str, total: int | None = None) -> None:
         super().start(operation, total)

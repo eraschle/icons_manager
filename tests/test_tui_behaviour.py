@@ -91,7 +91,9 @@ class TestTheProgressAdapter:
 
         assert seen[-1].done == 1
 
-    def test_an_interval_leaves_out_what_is_too_soon_but_never_the_end(self):
+    def test_an_interval_leaves_out_what_is_too_soon_but_never_the_end(self, monkeypatch):
+        # the clock counts from the start of the machine, here just now
+        monkeypatch.setattr("icon_manager.tui.bridge.monotonic", lambda: 5.0)
         seen: list[ProgressState] = []
         progress = TuiProgress(seen.append, interval=60)
 
